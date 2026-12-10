@@ -1,0 +1,697 @@
+/* ==========================================================================
+   glass-home.css  —  独立主页（手机桌面）
+   --------------------------------------------------------------------------
+   这是一个覆盖在聊天页之上的独立一层，不是塞进聊天区的东西。
+   聊天页 DOM 一个元素都没有动，主页只是盖在上面，点 Dock 的「聊天」就下去。
+
+   z-index: 1500 —— 高于原站的 .header(10) / .input-area-wrapper(50)，
+                    低于原站所有 .modal(2000+) 和 .gl-mask(12100)，
+                    所以设置、问卷、原站弹窗照样能盖在主页上面。
+   ========================================================================== */
+
+html[data-glass] #glHome {
+    position: fixed;
+    inset: 0;
+    z-index: 1500;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top, 0px) 0 0 0;
+    /* 自己铺一层和壁纸同款的底，聊天页才不会从下面透出来 */
+    background-color: var(--gl-wall);
+    background-image:
+        radial-gradient(520px 380px at 8% 4%, var(--gl-blob-a) 0%, transparent 62%),
+        radial-gradient(460px 340px at 92% 2%, var(--gl-blob-b) 0%, transparent 60%),
+        radial-gradient(600px 460px at 78% 42%, var(--gl-blob-c) 0%, transparent 64%),
+        radial-gradient(520px 420px at 12% 74%, var(--gl-blob-d) 0%, transparent 66%),
+        radial-gradient(880px 520px at 50% 112%, var(--gl-glow-c) 0%, transparent 72%),
+        linear-gradient(168deg, var(--gl-wall-3) 0%, var(--gl-wall) 46%, var(--gl-wall-2) 100%);
+    background-repeat: no-repeat;
+    background-size: auto, auto, auto, auto, auto, 100% 100%;
+    opacity: 0;
+    visibility: hidden;
+    transform: scale(1.008);
+    transition: opacity 0.34s ease, transform 0.42s cubic-bezier(0.22, 0.8, 0.28, 1), visibility 0.34s;
+    pointer-events: none;
+    font-family: var(--font-family, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
+    -webkit-font-smoothing: antialiased;
+}
+
+html[data-glass] #glHome.gl-home-on {
+    opacity: 1;
+    visibility: visible;
+    transform: scale(1);
+    pointer-events: auto;
+}
+
+/* ---------- 状态栏 ---------- */
+.gl-home-status {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 22px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    color: #2c3138;
+    opacity: 0.72;
+}
+html[data-theme="dark"] .gl-home-status { color: #e6ecf4; opacity: 0.82; }
+
+.gl-home-status .gl-st-time { font-variant-numeric: tabular-nums; }
+.gl-home-status .gl-st-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.gl-home-status .gl-st-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 1.6px;
+    height: 8px;
+}
+.gl-home-status .gl-st-bars i {
+    width: 2.4px;
+    border-radius: 1px;
+    background: currentColor;
+    display: block;
+}
+.gl-home-status .gl-st-bars i:nth-child(1) { height: 3px; }
+.gl-home-status .gl-st-bars i:nth-child(2) { height: 4.5px; }
+.gl-home-status .gl-st-bars i:nth-child(3) { height: 6px; }
+.gl-home-status .gl-st-bars i:nth-child(4) { height: 7.6px; opacity: 0.34; }
+
+.gl-home-status .gl-st-bat {
+    width: 20px;
+    height: 9.5px;
+    border-radius: 3px;
+    border: 1.2px solid currentColor;
+    position: relative;
+    opacity: 0.78;
+    display: flex;
+    align-items: center;
+    padding: 1.2px;
+}
+.gl-home-status .gl-st-bat::after {
+    content: "";
+    position: absolute;
+    right: -3.2px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1.6px;
+    height: 4px;
+    border-radius: 0 1px 1px 0;
+    background: currentColor;
+    opacity: 0.6;
+}
+.gl-home-status .gl-st-bat > i {
+    display: block;
+    height: 100%;
+    border-radius: 1.4px;
+    background: currentColor;
+}
+
+/* ---------- 滚动主体 ---------- */
+.gl-home-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 2px 18px 2px;
+    scrollbar-width: none;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.gl-home-scroll::-webkit-scrollbar { display: none; }
+
+/* ---------- 大时钟 ---------- */
+.gl-clock {
+    padding: 2px 4px 0;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+.gl-clock-main {
+    min-width: 0;
+}
+.gl-clock-time {
+    font-size: 46px;
+    line-height: 0.96;
+    font-weight: 250;
+    letter-spacing: -2px;
+    color: #23272c;
+    font-variant-numeric: tabular-nums;
+    display: flex;
+    align-items: baseline;
+}
+.gl-clock-time > small {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    margin-left: 7px;
+    opacity: 0.48;
+}
+html[data-theme="dark"] .gl-clock-time { color: #f0f4f8; }
+
+.gl-clock-date {
+    margin-top: 7px;
+    font-size: 11.5px;
+    letter-spacing: 1.4px;
+    font-weight: 500;
+    color: #2c3138;
+    opacity: 0.52;
+}
+html[data-theme="dark"] .gl-clock-date { color: #dbe4ef; opacity: 0.62; }
+
+.gl-clock-badge {
+    flex: none;
+    margin-top: 6px;
+    text-align: right;
+    padding: 9px 12px 10px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.46);
+    border: 1px solid rgba(255, 255, 255, 0.62);
+    backdrop-filter: blur(16px) saturate(170%);
+    -webkit-backdrop-filter: blur(16px) saturate(170%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82),
+                0 6px 16px -10px rgba(28, 34, 44, 0.22);
+}
+html[data-theme="dark"] .gl-clock-badge {
+    background: rgba(160, 176, 196, 0.16);
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10),
+                0 8px 18px -10px rgba(0, 0, 0, 0.48);
+}
+.gl-clock-badge b {
+    display: block;
+    font-size: 17px;
+    font-weight: 500;
+    letter-spacing: -0.4px;
+    color: var(--gl-accent, #7f9d84);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.15;
+}
+.gl-clock-badge i {
+    display: block;
+    margin-top: 3px;
+    font-size: 9px;
+    font-style: normal;
+    letter-spacing: 1.1px;
+    text-transform: uppercase;
+    color: #2c3138;
+    opacity: 0.46;
+}
+html[data-theme="dark"] .gl-clock-badge i { color: #dbe4ef; opacity: 0.58; }
+
+/* ---------- 组件网格（原来的 strip 位置） ---------- */
+html[data-glass] .gl-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 0;
+    overflow: visible;
+    background: transparent;
+}
+
+html[data-glass] .gl-strip .gl-card {
+    width: 100%;
+    min-width: 0;
+    padding: 10px 11px 11px;
+    border-radius: 19px;
+    scroll-snap-align: none;
+}
+
+/* 首页网格里卡片给足呼吸感 */
+html[data-glass] .gl-strip .gl-cap { margin-bottom: 6px; font-size: 9px; letter-spacing: 0.8px; }
+html[data-glass] .gl-strip .gl-cap svg { width: 10px; height: 10px; }
+html[data-glass] .gl-strip .gl-foot { margin-top: 5px; font-size: 8.5px; }
+
+/* 一屏内要塞下三行卡片，逐块收紧一点 */
+html[data-glass] .gl-strip .gl-w-anni .gl-anni-num { font-size: 26px; }
+html[data-glass] .gl-strip .gl-w-anni .gl-anni-unit { margin: 2px 0 6px; font-size: 7.5px; letter-spacing: 2px; }
+html[data-glass] .gl-strip .gl-bar { height: 3px; }
+
+html[data-glass] .gl-strip .gl-music-row { gap: 8px; }
+html[data-glass] .gl-strip .gl-disc { width: 30px; height: 30px; }
+html[data-glass] .gl-strip .gl-disc > i { width: 10px; height: 10px; }
+html[data-glass] .gl-strip .gl-music-title { font-size: 10.5px; }
+html[data-glass] .gl-strip .gl-music-sub { font-size: 8px; }
+html[data-glass] .gl-strip .gl-mbar { margin-top: 6px; }
+html[data-glass] .gl-strip .gl-mtime { font-size: 7.5px; margin-top: 3px; }
+html[data-glass] .gl-strip .gl-acts { margin-top: 5px; gap: 9px; }
+html[data-glass] .gl-strip .gl-acts button { width: 22px; height: 22px; }
+html[data-glass] .gl-strip .gl-acts svg { width: 11px; height: 11px; }
+html[data-glass] .gl-strip .gl-acts .gl-mplay { width: 26px; height: 26px; }
+html[data-glass] .gl-strip .gl-acts .gl-mplay svg { width: 12px; height: 12px; }
+
+html[data-glass] .gl-strip .gl-dots { gap: 4px; margin-top: 2px; }
+html[data-glass] .gl-strip .gl-dot { width: 12px; height: 12px; }
+
+html[data-glass] .gl-strip .gl-todo-row { padding: 2px 0; font-size: 9.5px; gap: 6px; }
+html[data-glass] .gl-strip .gl-todo-row > i { width: 9px; height: 9px; }
+
+html[data-glass] .gl-strip .gl-mood { padding: 3px 8px; font-size: 9px; }
+html[data-glass] .gl-strip .gl-sv-nums { margin: 1px 0 6px; gap: 11px; }
+html[data-glass] .gl-strip .gl-sv-nums b { font-size: 17px; }
+html[data-glass] .gl-strip .gl-sv-nums i { font-size: 8px; }
+
+/* ---------- 拍立得照片行 ---------- */
+.gl-polaroids {
+    display: flex;
+    gap: 10px;
+    padding: 5px 2px 0;
+    align-items: flex-start;
+    justify-content: center;
+}
+.gl-polaroid {
+    flex: 1 1 0;
+    min-width: 0;
+    background: #fdfdfb;
+    border-radius: 3px;
+    padding: 4px 4px 0;
+    box-shadow: 0 1px 2px rgba(28, 34, 44, 0.10),
+                0 10px 22px -12px rgba(28, 34, 44, 0.28);
+    transform-origin: center bottom;
+    transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 0.3s;
+    cursor: pointer;
+    position: relative;
+}
+.gl-polaroid:nth-child(1) { transform: rotate(-3.2deg) translateY(2px); }
+.gl-polaroid:nth-child(2) { transform: rotate(1.6deg); }
+.gl-polaroid:nth-child(3) { transform: rotate(3.6deg) translateY(3px); }
+.gl-polaroid:hover {
+    transform: rotate(0deg) translateY(-3px) scale(1.035);
+    box-shadow: 0 2px 4px rgba(28, 34, 44, 0.12),
+                0 18px 34px -16px rgba(28, 34, 44, 0.34);
+    z-index: 2;
+}
+.gl-polaroid .gl-pola-img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1 / 0.62;
+    border-radius: 1.5px;
+    overflow: hidden;
+    background-size: cover;
+    background-position: center;
+    background-color: #dfe4dc;
+    position: relative;
+}
+.gl-polaroid .gl-pola-img::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(158deg, rgba(255, 255, 255, 0.14), rgba(0, 0, 0, 0.06));
+    pointer-events: none;
+}
+.gl-polaroid .gl-pola-cap {
+    font-size: 8px;
+    letter-spacing: 1px;
+    text-align: center;
+    color: #6c7178;
+    padding: 4px 2px 5px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+html[data-theme="dark"] .gl-polaroid { background: #eef0ec; }
+
+/* 胶带 */
+.gl-polaroid .gl-tape {
+    position: absolute;
+    top: -6px;
+    left: 50%;
+    transform: translateX(-50%) rotate(-1.6deg);
+    width: 30px;
+    height: 11px;
+    background: linear-gradient(180deg,
+        rgba(214, 226, 206, 0.86),
+        rgba(198, 212, 190, 0.72));
+    border-radius: 1.5px;
+    box-shadow: 0 1px 2px rgba(28, 34, 44, 0.08);
+    opacity: 0.9;
+}
+
+/* ---------- 应用图标网格 ---------- */
+.gl-apps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px 6px;
+    padding: 2px 2px 0;
+}
+.gl-app {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    font-family: inherit;
+    -webkit-tap-highlight-color: transparent;
+}
+.gl-app-icon {
+    width: 100%;
+    max-width: 48px;
+    aspect-ratio: 1 / 1;
+    border-radius: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--gl-accent, #7f9d84);
+    background: linear-gradient(160deg,
+        rgba(255, 255, 255, 0.72),
+        rgba(255, 255, 255, 0.44));
+    border: 1px solid rgba(255, 255, 255, 0.68);
+    backdrop-filter: blur(18px) saturate(172%);
+    -webkit-backdrop-filter: blur(18px) saturate(172%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88),
+                0 1px 2px rgba(28, 34, 44, 0.05),
+                0 8px 18px -10px rgba(28, 34, 44, 0.24);
+    transition: transform 0.22s cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 0.22s;
+}
+.gl-app-icon svg { width: 19px; height: 19px; }
+html[data-theme="dark"] .gl-app-icon {
+    background: linear-gradient(160deg,
+        rgba(162, 178, 198, 0.24),
+        rgba(140, 156, 178, 0.14));
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #cfe0d4;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13),
+                0 10px 22px -12px rgba(0, 0, 0, 0.52);
+}
+.gl-app:active .gl-app-icon { transform: scale(0.92); }
+.gl-app:hover .gl-app-icon { transform: translateY(-2px) scale(1.03); }
+.gl-app-label {
+    font-size: 9.5px;
+    letter-spacing: 0.5px;
+    color: #33383f;
+    opacity: 0.62;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+html[data-theme="dark"] .gl-app-label { color: #dfe8f2; opacity: 0.72; }
+
+/* ---------- Dock ---------- */
+.gl-home-dock {
+    flex: none;
+    margin: 4px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+    padding: 11px 10px;
+    border-radius: 26px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    background: linear-gradient(180deg,
+        rgba(255, 255, 255, 0.60),
+        rgba(255, 255, 255, 0.38));
+    border: 1px solid rgba(255, 255, 255, 0.68);
+    backdrop-filter: blur(30px) saturate(188%);
+    -webkit-backdrop-filter: blur(30px) saturate(188%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90),
+                inset 0 -1px 0 rgba(255, 255, 255, 0.24),
+                0 2px 6px rgba(28, 34, 44, 0.06),
+                0 16px 34px -18px rgba(28, 34, 44, 0.28);
+}
+html[data-theme="dark"] .gl-home-dock {
+    background: linear-gradient(180deg,
+        rgba(164, 180, 200, 0.22),
+        rgba(140, 156, 178, 0.12));
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13),
+                inset 0 -1px 0 rgba(0, 0, 0, 0.22),
+                0 18px 40px -20px rgba(0, 0, 0, 0.58);
+}
+.gl-dock-btn {
+    border: 0;
+    background: transparent;
+    padding: 4px 2px 3px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    font-family: inherit;
+    color: var(--gl-accent, #7f9d84);
+    border-radius: 16px;
+    transition: background 0.2s, transform 0.2s;
+    -webkit-tap-highlight-color: transparent;
+}
+.gl-dock-btn svg { width: 22px; height: 22px; }
+.gl-dock-btn span {
+    font-size: 9px;
+    letter-spacing: 0.6px;
+    color: #33383f;
+    opacity: 0.58;
+    white-space: nowrap;
+}
+html[data-theme="dark"] .gl-dock-btn span { color: #dfe8f2; opacity: 0.70; }
+.gl-dock-btn:hover { background: rgba(255, 255, 255, 0.44); }
+html[data-theme="dark"] .gl-dock-btn:hover { background: rgba(150, 168, 190, 0.16); }
+.gl-dock-btn:active { transform: scale(0.94); }
+.gl-dock-btn.is-key { color: var(--gl-accent, #7f9d84); }
+
+/* ---------- 状态栏里的调色盘按钮 ---------- */
+.gl-home-topbar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    margin-left: 10px;
+}
+.gl-home-tbtn {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.62);
+    background: rgba(255, 255, 255, 0.46);
+    backdrop-filter: blur(16px) saturate(170%);
+    -webkit-backdrop-filter: blur(16px) saturate(170%);
+    color: var(--gl-accent, #7f9d84);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82),
+                0 6px 16px -10px rgba(28, 34, 44, 0.24);
+    transition: background 0.2s, transform 0.2s;
+    -webkit-tap-highlight-color: transparent;
+}
+.gl-home-tbtn svg { width: 12px; height: 12px; }
+.gl-home-tbtn:hover { background: rgba(255, 255, 255, 0.68); transform: translateY(-1px); }
+.gl-home-tbtn:active { transform: scale(0.92); }
+html[data-theme="dark"] .gl-home-tbtn {
+    background: rgba(160, 176, 196, 0.18);
+    border-color: rgba(255, 255, 255, 0.13);
+    color: #cfe0d4;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10),
+                0 8px 18px -10px rgba(0, 0, 0, 0.50);
+}
+html[data-theme="dark"] .gl-home-tbtn:hover { background: rgba(160, 176, 196, 0.28); }
+
+/* ---------- 顶栏「桌面」按钮 ---------- */
+html[data-glass] .gl-entry {
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.22s, transform 0.22s;
+    -webkit-tap-highlight-color: transparent;
+}
+html[data-glass] .gl-entry svg { width: 15px; height: 15px; }
+html[data-glass] .gl-entry:hover {
+    background: rgba(255, 255, 255, 0.55);
+    transform: translateY(-1px) scale(1.06);
+}
+html[data-glass][data-theme="dark"] .gl-entry { color: rgba(226, 234, 244, 0.86); }
+html[data-glass][data-theme="dark"] .gl-entry:hover { background: rgba(150, 168, 190, 0.18); }
+
+/* ---------- 主页打开时隐藏聊天页的固定输入区，避免穿透 ---------- */
+html[data-glass] body.gl-home-open .input-area-wrapper { visibility: hidden; }
+html[data-glass] body.gl-home-open .header { visibility: hidden; }
+
+/* ---------- 深色壁纸下主页背景的额外一层暖光 ---------- */
+html[data-glass][data-theme="dark"] #glHome::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+        radial-gradient(420px 300px at 84% 6%, rgba(120, 160, 200, 0.14) 0%, transparent 68%),
+        radial-gradient(460px 340px at 10% 92%, rgba(120, 170, 140, 0.12) 0%, transparent 70%);
+    z-index: -1;
+}
+
+/* ==========================================================================
+   主页里的详情面板（一起听 / 心晴 / 喝水 / 清单）
+   ========================================================================== */
+
+/* 一起听 —— 歌单行 */
+.gl-mlist { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.gl-mrow2 {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    border-radius: 15px;
+    border: 1px solid rgba(255, 255, 255, 0.52);
+    background: rgba(255, 255, 255, 0.40);
+    color: var(--text-primary);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.2s, transform 0.2s;
+    -webkit-tap-highlight-color: transparent;
+}
+.gl-mrow2:hover { background: rgba(255, 255, 255, 0.62); transform: translateX(1px); }
+.gl-mrow2.on {
+    background: rgba(var(--gl-accent-rgb, 127, 157, 132), 0.16);
+    border-color: rgba(var(--gl-accent-rgb, 127, 157, 132), 0.36);
+}
+html[data-theme="dark"] .gl-mrow2 {
+    background: rgba(150, 168, 190, 0.12);
+    border-color: rgba(255, 255, 255, 0.10);
+}
+html[data-theme="dark"] .gl-mrow2:hover { background: rgba(150, 168, 190, 0.20); }
+html[data-theme="dark"] .gl-mrow2.on { background: rgba(var(--gl-accent-rgb, 127, 157, 132), 0.26); }
+
+.gl-mnum {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--gl-accent, #7f9d84);
+    background: rgba(var(--gl-accent-rgb, 127, 157, 132), 0.14);
+}
+.gl-mrow2.on .gl-mnum { background: rgba(var(--gl-accent-rgb, 127, 157, 132), 0.24); }
+.gl-mtx2 { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.gl-mtx2 b {
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.gl-mtx2 i {
+    font-size: 10px;
+    font-style: normal;
+    opacity: 0.56;
+    letter-spacing: 0.3px;
+}
+.gl-marrow2 {
+    flex: none;
+    font-size: 10px;
+    letter-spacing: 0.4px;
+    color: var(--gl-accent, #7f9d84);
+    opacity: 0.9;
+}
+
+/* 心晴 —— 大号心情胶囊 */
+.gl-moods-lg { gap: 8px; margin-top: 4px; }
+.gl-moods-lg .gl-mood {
+    padding: 9px 15px;
+    font-size: 12.5px;
+    border-radius: 999px;
+}
+
+/* 喝水 —— 水杯 */
+.gl-water-lg {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    padding: 8px 0 4px;
+}
+.gl-wbtn {
+    width: 42px;
+    height: 42px;
+    flex: none;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.62);
+    background: rgba(255, 255, 255, 0.52);
+    color: var(--gl-accent, #7f9d84);
+    font-size: 19px;
+    line-height: 1;
+    font-family: inherit;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.84),
+                0 6px 16px -10px rgba(28, 34, 44, 0.24);
+    transition: transform 0.18s, background 0.18s;
+}
+.gl-wbtn:hover { background: rgba(255, 255, 255, 0.72); }
+.gl-wbtn:active { transform: scale(0.92); }
+html[data-theme="dark"] .gl-wbtn {
+    background: rgba(160, 176, 196, 0.20);
+    border-color: rgba(255, 255, 255, 0.12);
+    color: #cfe0d4;
+}
+.gl-wglass {
+    width: 62px;
+    height: 96px;
+    border-radius: 8px 8px 16px 16px;
+    border: 2px solid rgba(255, 255, 255, 0.72);
+    background: rgba(255, 255, 255, 0.30);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column-reverse;
+    box-shadow: inset 0 2px 6px rgba(28, 34, 44, 0.06),
+                0 8px 20px -12px rgba(28, 34, 44, 0.24);
+}
+.gl-wglass > i {
+    display: block;
+    width: 100%;
+    background: linear-gradient(180deg,
+        rgba(var(--gl-accent-rgb, 127, 157, 132), 0.62),
+        rgba(var(--gl-accent-rgb, 127, 157, 132), 0.86));
+    border-radius: 0 0 14px 14px;
+    transition: height 0.36s cubic-bezier(0.25, 0.8, 0.25, 1);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+html[data-theme="dark"] .gl-wglass {
+    border-color: rgba(255, 255, 255, 0.18);
+    background: rgba(140, 156, 178, 0.14);
+}
+
+/* 清单 —— 大号行 */
+.gl-todo-lg .gl-todo-row {
+    padding: 12px 13px;
+    border-radius: 14px;
+    font-size: 13px;
+}
+
+/* 小屏兜底 */
+@media (max-width: 380px) {
+    .gl-clock-time { font-size: 50px; letter-spacing: -2px; }
+    html[data-glass] .gl-strip { gap: 10px; }
+    .gl-apps { gap: 10px 6px; }
+    .gl-app-icon { max-width: 48px; border-radius: 15px; }
+}
+@media (max-height: 700px) {
+    .gl-clock-time { font-size: 46px; letter-spacing: -2px; }
+    .gl-clock { padding-top: 2px; }
+    .gl-polaroids { padding-top: 2px; }
+    .gl-home-scroll { gap: 11px; }
+}
+
