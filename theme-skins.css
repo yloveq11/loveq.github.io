@@ -1,0 +1,488 @@
+/* ==========================================================================
+   传讯 · 主题库（三套皮肤 + 深色）
+   用法：整段粘到 css/styles.css 的最末尾。
+   切换：document.documentElement.dataset.skin = 'cream' | 'wechat' | 'mono'
+        document.documentElement.dataset.theme = 'light' | 'dark'   （沿用项目原有）
+   全部为变量覆盖 + skin 作用域内的样式覆盖，不改 index.html 结构、不动 JS 逻辑。
+   ========================================================================== */
+
+/* ---------- 1. 鼠尾草奶油（INS 复古暖调） ---------- */
+html:root[data-skin="cream"] {
+    --accent-color: #7c9776;
+    --accent-color-dark: #6a8464;
+    --accent-color-rgb: 124, 151, 118;
+
+    --primary-bg: #f2eee5;
+    --secondary-bg: #fbf8f2;
+    --header-bg: #fbf8f2;
+    --input-area-bg: #fbf8f2;
+    --primary-bg-rgb: 242, 238, 229;
+    --secondary-bg-rgb: 251, 248, 242;
+    --header-bg-rgb: 251, 248, 242;
+
+    --text-primary: #2c2c28;
+    --text-secondary: #8d877c;
+    --border-color: #e6e0d4;
+
+    --message-sent-bg: #7c9776;
+    --message-sent-text: #fdfdf9;
+    --message-received-bg: #fffdf8;
+    --message-received-text: #2c2c28;
+    --send-btn-bg: #6f8b6b;
+
+    --radius: 16px;
+    --radius-sm: 13px;
+    --radius-xs: 9px;
+    --shadow: 0 1px 3px rgba(70, 58, 40, 0.055);
+    --surface-border: rgba(124, 151, 118, 0.16);
+
+    --font-family: -apple-system, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+    --message-font-family: -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+    --message-font-weight: 400;
+    --message-line-height: 1.68;
+}
+
+/* ---------- 2. 微信经典（还原） ---------- */
+html:root[data-skin="wechat"] {
+    --accent-color: #07c160;
+    --accent-color-dark: #06ad56;
+    --accent-color-rgb: 7, 193, 96;
+
+    --primary-bg: #ededed;
+    --secondary-bg: #ffffff;
+    --header-bg: #ededed;
+    --input-area-bg: #f7f7f7;
+    --primary-bg-rgb: 237, 237, 237;
+    --secondary-bg-rgb: 255, 255, 255;
+    --header-bg-rgb: 237, 237, 237;
+
+    --text-primary: #191919;
+    --text-secondary: #8b8b8b;
+    --border-color: #dcdcdc;
+
+    --message-sent-bg: #95ec69;
+    --message-sent-text: #1a1a1a;
+    --message-received-bg: #ffffff;
+    --message-received-text: #191919;
+    --send-btn-bg: #07c160;
+
+    --radius: 8px;
+    --radius-sm: 7px;
+    --radius-xs: 5px;
+    --shadow: none;
+    --surface-border: rgba(0, 0, 0, 0.06);
+
+    --font-family: -apple-system, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+    --message-font-family: -apple-system, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+    --message-font-weight: 400;
+    --message-line-height: 1.6;
+}
+
+/* ---------- 3. 墨白极简（编辑排版感） ---------- */
+html:root[data-skin="mono"] {
+    --accent-color: #26251f;
+    --accent-color-dark: #000000;
+    --accent-color-rgb: 38, 37, 31;
+
+    --primary-bg: #f4f2ed;
+    --secondary-bg: #fcfbf8;
+    --header-bg: #fcfbf8;
+    --input-area-bg: #fcfbf8;
+    --primary-bg-rgb: 244, 242, 237;
+    --secondary-bg-rgb: 252, 251, 248;
+    --header-bg-rgb: 252, 251, 248;
+
+    --text-primary: #1d1d1b;
+    --text-secondary: #8c8880;
+    --border-color: #e4e0d8;
+
+    --message-sent-bg: #26251f;
+    --message-sent-text: #f7f5f0;
+    --message-received-bg: #ffffff;
+    --message-received-text: #1d1d1b;
+    --send-btn-bg: #26251f;
+
+    --radius: 4px;
+    --radius-sm: 4px;
+    --radius-xs: 3px;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+    --surface-border: rgba(0, 0, 0, 0.08);
+
+    --font-family: "Noto Serif SC", "Source Han Serif SC", Georgia, "Songti SC", "STSong", "SimSun", serif;
+    --message-font-family: "Noto Serif SC", "Source Han Serif SC", Georgia, "Songti SC", "STSong", "SimSun", serif;
+    --message-font-weight: 400;
+    --message-line-height: 1.8;
+}
+
+/* ---------- 4. 深色模式跟随（保留深色） ---------- */
+html:root[data-theme="dark"][data-skin="cream"] {
+    --primary-bg: #17170f;
+    --secondary-bg: #1f1f1a;
+    --header-bg: #1f1f1a;
+    --input-area-bg: #1f1f1a;
+    --primary-bg-rgb: 23, 23, 15;
+    --secondary-bg-rgb: 31, 31, 26;
+    --header-bg-rgb: 31, 31, 26;
+    --text-primary: #e9e6de;
+    --text-secondary: #8f8a7f;
+    --border-color: #302f27;
+    --accent-color: #93b08d;
+    --accent-color-rgb: 147, 176, 141;
+    --message-sent-bg: #4c6249;
+    --message-sent-text: #f2f5ef;
+    --message-received-bg: #22221c;
+    --message-received-text: #e9e6de;
+    --send-btn-bg: #93b08d;
+    --shadow: none;
+    --message-font-family: -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+    --message-font-weight: 400;
+    --message-line-height: 1.68;
+}
+
+html:root[data-theme="dark"][data-skin="wechat"] {
+    --primary-bg: #111111;
+    --secondary-bg: #1b1b1b;
+    --header-bg: #1b1b1b;
+    --input-area-bg: #1b1b1b;
+    --primary-bg-rgb: 17, 17, 17;
+    --secondary-bg-rgb: 27, 27, 27;
+    --header-bg-rgb: 27, 27, 27;
+    --text-primary: #e8e8e8;
+    --text-secondary: #8b8b8b;
+    --border-color: #2a2a2a;
+    --message-sent-bg: #3a6b40;
+    --message-sent-text: #eaf7e6;
+    --message-received-bg: #1f1f1f;
+    --message-received-text: #e8e8e8;
+    --shadow: none;
+    --message-font-family: -apple-system, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+    --message-font-weight: 400;
+    --message-line-height: 1.6;
+}
+
+html:root[data-theme="dark"][data-skin="mono"] {
+    --primary-bg: #141413;
+    --secondary-bg: #1c1c1a;
+    --header-bg: #1c1c1a;
+    --input-area-bg: #1c1c1a;
+    --primary-bg-rgb: 20, 20, 19;
+    --secondary-bg-rgb: 28, 28, 26;
+    --header-bg-rgb: 28, 28, 26;
+    --text-primary: #e8e5de;
+    --text-secondary: #8b877f;
+    --border-color: #2e2e2b;
+    --accent-color: #e8e5de;
+    --accent-color-rgb: 232, 229, 222;
+    --message-sent-bg: #e8e5de;
+    --message-sent-text: #191918;
+    --message-received-bg: #1c1c1a;
+    --message-received-text: #e8e5de;
+    --send-btn-bg: #e8e5de;
+    --shadow: none;
+    --message-font-family: "Noto Serif SC", "Source Han Serif SC", Georgia, "Songti SC", "STSong", "SimSun", serif;
+    --message-font-weight: 400;
+    --message-line-height: 1.8;
+}
+
+/* ==========================================================================
+   5. 结构层微调（变量管不到的部分）
+   全部限定在 html:root[data-skin] 下，未启用皮肤时原样式完全不受影响。
+   ========================================================================== */
+
+/* ---- 5.1 页面底色：去掉原版的高饱和径向光斑，换成低饱和暖调 ---- */
+html:root[data-skin="cream"] body {
+    background: var(--primary-bg);
+    background-image:
+        radial-gradient(680px 340px at 18% -4%, rgba(124, 151, 118, 0.09), transparent 62%),
+        radial-gradient(560px 300px at 92% 10%, rgba(180, 160, 120, 0.07), transparent 66%);
+}
+html:root[data-skin="wechat"] body {
+    background: var(--primary-bg);
+    background-image: none;
+}
+html:root[data-skin="mono"] body {
+    background: var(--primary-bg);
+    background-image: none;
+}
+html:root[data-skin] body::before {
+    display: none;
+}
+
+/* ---- 5.2 顶栏 ---- */
+/* 原版 .header 带 opacity:.82 + backdrop-filter，且另有一条
+   .header{background:rgba(var(--header-bg-rgb),.72)!important}。
+   皮肤需要一条不透明的实色顶栏，所以用同等 !important 夺回控制权：
+   这条只锁「背景」一个属性，且颜色仍取自 --header-bg-rgb，
+   主题编辑器改这个变量时皮肤会跟着变，不会锁死原有功能。 */
+html:root[data-skin] .header {
+    opacity: 1;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04) !important;
+    border-bottom: 1px solid var(--border-color);
+}
+/* 顶栏底色交给变量 --header-bg-rgb（各皮肤在上面已声明，含深色版）。
+   这里刻意不再写 background + !important 硬覆盖：一旦硬写，原版
+   「主题编辑器 → 顶栏颜色」就会被皮肤锁死，那是改坏了原有功能。 */
+
+/* 小字标语 */
+html:root[data-skin] .header-motto {
+    letter-spacing: 2.6px;
+    font-size: 9px;
+    opacity: 0.85;
+}
+
+/* 头像：去掉原版粗描边，改用一圈留白 + 极细环 */
+html:root[data-skin] .avatar,
+html:root[data-skin] .avatar-container {
+    box-shadow: 0 0 0 2px var(--secondary-bg), 0 0 0 3px var(--surface-border);
+}
+html:root[data-skin="wechat"] .avatar,
+html:root[data-skin="wechat"] .avatar-container {
+    box-shadow: none;
+    border-radius: 4px;
+}
+
+/* 名字 / 状态 */
+html:root[data-skin] .username {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+}
+html:root[data-skin] .status {
+    font-size: 9.5px;
+    letter-spacing: 0.4px;
+    opacity: 0.9;
+}
+
+/* 顶栏按钮 */
+html:root[data-skin] .action-btn {
+    border-radius: 50%;
+    transition: background 0.22s, color 0.22s;
+}
+html:root[data-skin="wechat"] .action-btn {
+    border-radius: 6px;
+}
+
+/* ---- 5.3 聊天区 ---- */
+html:root[data-skin] .main-chat-area,
+html:root[data-skin] .chat-container {
+    background: transparent;
+}
+html:root[data-skin="cream"] .chat-container {
+    padding: 20px 15px;
+}
+html:root[data-skin="wechat"] .chat-container {
+    padding: 16px 12px;
+    gap: 0;
+}
+html:root[data-skin="mono"] .chat-container {
+    padding: 24px 16px;
+}
+
+/* ---- 5.4 气泡 ----
+   这里全部用 :where() 把特异性压到最低（=0,0,0）。
+   原因：原版的「设置 → 气泡样式」是靠 .message.rounded / .rounded-large / .square
+   这些类改圆角和阴影的，它们的特异性是 (0,2,0)。皮肤如果直接写
+   html:root[data-skin] .message-sent (0,3,0) 就会把用户选的气泡样式压死。
+   包一层 :where() 后，皮肤只在用户没选样式时提供默认值，用户的设置永远优先。
+   同理，字体/粗细/行高/圆角原来靠 !important 抢优先级，会把「自定义字体」
+   和主题编辑器里的圆角、粗细、行高一起锁死，现在改成不覆盖：皮肤只在
+   用户没有显式设置时提供自己的默认值（变量层），用户一改就自动生效。 */
+:where(html:root[data-skin]) .message {
+    padding: 11px 15px;
+    letter-spacing: 0.15px;
+}
+:where(html:root[data-skin="cream"]) .message {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 3px rgba(70, 58, 40, 0.055);
+}
+:where(html:root[data-skin="wechat"]) .message {
+    padding: 9px 12px;
+    box-shadow: none;
+    max-width: 100%;
+}
+:where(html:root[data-skin="mono"]) .message {
+    padding: 12px 16px;
+    box-shadow: none;
+}
+
+/* 气泡尾巴：皮肤默认值，用户切换气泡样式后由原版类接管 */
+:where(html:root[data-skin]) .message-sent {
+    border-bottom-right-radius: 5px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 3px rgba(40, 45, 35, 0.09);
+}
+:where(html:root[data-skin]) .message-received {
+    border-bottom-left-radius: 5px;
+    border: 1px solid var(--border-color);
+    box-shadow: 0 1px 3px rgba(90, 80, 60, 0.045);
+}
+:where(html:root[data-skin="wechat"]) .message-sent {
+    border-bottom-right-radius: 2px;
+    border: 1px solid #8fe062;
+    box-shadow: none;
+}
+:where(html:root[data-skin="wechat"]) .message-received {
+    border-bottom-left-radius: 2px;
+    border: 1px solid #e3e3e3;
+    box-shadow: none;
+}
+:where(html:root[data-theme="dark"][data-skin="wechat"]) .message-sent {
+    border-color: #477a4d;
+}
+:where(html:root[data-theme="dark"][data-skin="wechat"]) .message-received {
+    border-color: #2f2f2f;
+}
+:where(html:root[data-skin="mono"]) .message-sent,
+:where(html:root[data-skin="mono"]) .message-received {
+    border-radius: 4px;
+    box-shadow: none;
+}
+
+/* ---- 5.4b 皮肤默认字体 ----
+   只在用户没主动设置过字体时生效。core.js 会往 <html> 写内联变量，
+   内联样式天然优先，所以这里不需要也不应该用 !important——
+   用户一旦在「设置 → 自定义字体」里选了字体，内联样式直接盖过皮肤默认值。 */
+:where(html:root[data-skin]) .message {
+    font-family: var(--message-font-family);
+    font-weight: var(--message-font-weight);
+    line-height: var(--message-line-height);
+}
+
+/* 时间戳 / 已读 */
+html:root[data-skin] .message-meta {
+    font-size: 9.5px;
+    letter-spacing: 0.4px;
+    opacity: 0.85;
+    margin-top: 5px;
+}
+
+/* 引用条 */
+html:root[data-skin] .reply-indicator {
+    background: rgba(var(--accent-color-rgb), 0.08);
+    border-left: 2px solid var(--accent-color);
+    border-radius: 0 5px 5px 0;
+    padding: 5px 9px;
+}
+html:root[data-skin="wechat"] .reply-indicator {
+    background: var(--message-received-bg);
+    border: 1px solid var(--border-color);
+    border-left: 2px solid var(--accent-color);
+}
+
+/* 系统提示 */
+html:root[data-skin] .system-message {
+    font-size: 9.5px;
+    letter-spacing: 0.5px;
+    opacity: 0.8;
+}
+
+/* 日期分隔 */
+html:root[data-skin] .date-divider span {
+    font-size: 9.5px;
+    letter-spacing: 1.4px;
+    color: var(--text-secondary);
+}
+html:root[data-skin] .date-divider::before,
+html:root[data-skin] .date-divider::after {
+    opacity: 0.55;
+}
+
+/* ---- 5.5 正在输入 ---- */
+html:root[data-skin] .typing-indicator {
+    background: var(--secondary-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 22px;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05);
+    filter: none;
+}
+html:root[data-skin="wechat"] .typing-indicator {
+    border-radius: 6px;
+    box-shadow: none;
+}
+html:root[data-skin] .typing-dot {
+    width: 4px;
+    height: 4px;
+    opacity: 0.5;
+}
+
+/* ---- 5.6 输入区 ---- */
+html:root[data-skin] .input-area-wrapper {
+    background: transparent;
+}
+html:root[data-skin] .input-area {
+    background: var(--input-area-bg);
+    border-top: 1px solid var(--border-color);
+    padding: 10px 12px 13px;
+    box-shadow: none;
+}
+html:root[data-skin] .message-input {
+    background: var(--primary-bg);
+    border: 1px solid transparent;
+    border-radius: 19px;
+    min-height: 34px;
+    font-family: var(--font-family);
+    letter-spacing: 0.2px;
+}
+html:root[data-skin="wechat"] .message-input {
+    background: #ffffff;
+    border-color: var(--border-color);
+    border-radius: 4px;
+    min-height: 36px;
+}
+html:root[data-theme="dark"][data-skin="wechat"] .message-input {
+    background: #242424;
+}
+html:root[data-skin] .message-input::placeholder {
+    font-size: 12px;
+    letter-spacing: 0.2px;
+}
+html:root[data-skin] .input-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-secondary);
+}
+html:root[data-skin="wechat"] .input-btn {
+    border-radius: 6px;
+}
+html:root[data-skin] .send-btn {
+    background: var(--accent-color);
+    color: #fff;
+    border: none;
+    box-shadow: none;
+}
+html:root[data-skin="wechat"] .send-btn {
+    border-radius: 6px;
+    color: #fff;
+}
+
+/* ---- 5.7 弹窗、设置面板统一圆角与底色 ---- */
+html:root[data-skin] .modal-content,
+html:root[data-skin] .fl-modal-content,
+html:root[data-skin] .ti-settings-body,
+html:root[data-skin] .settings-card {
+    background: var(--secondary-bg);
+    border-radius: var(--radius);
+    border: 1px solid var(--border-color);
+    box-shadow: 0 18px 50px -16px rgba(50, 42, 30, 0.28);
+}
+html:root[data-skin] .ti-settings-header,
+html:root[data-skin] .modal-title {
+    border-bottom: 1px solid var(--border-color);
+}
+html:root[data-skin] .settings-item,
+html:root[data-skin] .ti-settings-row {
+    border-color: var(--border-color);
+    border-radius: var(--radius-sm);
+}
+html:root[data-skin] .modal-btn-primary {
+    background: var(--accent-color);
+    color: var(--message-sent-text);
+    border-radius: var(--radius-xs);
+}
+html:root[data-skin="mono"] .modal-btn-primary {
+    color: #f7f5f0;
+}
