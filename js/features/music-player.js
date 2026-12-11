@@ -281,25 +281,56 @@
         };
     }
 
-    function bindSwipe(surface, onSwipe) {
+    function bindSwipe(surface, onSwipe, canSwipe) {
         let pointerStart;
         let touchStart;
         let suppressClickUntil = 0;
+        let width = 0;
+
+        // 拖动时整屏磨砂会让每帧重算模糊，手势期间先关掉，松手立刻恢复
+        const modal = surface.closest('.modal');
+        const setFrosted = (on) => {
+            if (modal) modal.classList.toggle('is-swiping', !on);
+        };
+
+        const clearOffset = () => {
+            surface.style.setProperty('--swipe-dx', '0px');
+            surface.classList.remove('swiping');
+            setFrosted(true);
+        };
+
+        function followSwipe(dx) {
+            if (!width) width = surface.clientWidth || 1;
+            const allowed = canSwipe ? canSwipe(dx < 0 ? 1 : -1) : true;
+            // 到头了继续拖，位移按 0.3 衰减，给一点橡皮筋的手感
+            const resisted = allowed ? dx : dx * 0.3;
+            surface.classList.add('swiping');
+            setFrosted(false);
+            surface.style.setProperty('--swipe-dx', Math.round(resisted) + 'px');
+        }
 
         function finishSwipe(start, point) {
             const x = point.clientX - start.x;
             const y = point.clientY - start.y;
-            if (Math.abs(x) < 32 || Math.abs(x) <= Math.abs(y)) return false;
+            clearOffset();
+            if (Math.abs(x) < 18 || Math.abs(x) <= Math.abs(y)) return false;
+            const direction = x < 0 ? 1 : -1;
+            if (canSwipe && !canSwipe(direction)) return false;
+            // 快速轻扫看速度，慢慢拖看距离，两种手势都能翻页
+            const duration = Math.max(1, performance.now() - (start.at || performance.now()));
+            const speed = Math.abs(x) / duration;
+            if (Math.abs(x) < width * 0.22 && speed < 0.35) return false;
             suppressClickUntil = performance.now() + 300;
-            onSwipe(x < 0 ? 1 : -1);
+            onSwipe(direction);
             return true;
         }
 
         surface.addEventListener('pointerdown', event => {
             if (!event.isPrimary || event.pointerType === 'touch' || event.button !== 0 || event.target.closest('input')) return;
-            pointerStart = { id: event.pointerId, x: event.clientX, y: event.clientY };
+            width = surface.clientWidth || 0;
+            pointerStart = { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() };
         });
-        surface.addEventListener('pointercancel', () => { pointerStart = null; });
+        surface.addEventListener('pointercancel', () => { pointerStart = null; clearOffset(); });
         surface.addEventListener('pointerup', event => {
             if (pointerStart?.id !== event.pointerId) return;
             const start = pointerStart;
@@ -310,25 +341,36 @@
             touchStart = null;
             if (event.touches.length !== 1 || event.target.closest('input')) return;
             const touch = event.touches[0];
-            touchStart = { id: touch.identifier, x: touch.clientX, y: touch.clientY, axis: null };
+            width = surface.clientWidth || 0;
+            touchStart = {
+                id: touch.identifier, x: touch.clientX, y: touch.clientY,
+                axis: null, at: performance.now(), last: touch.clientX
+            };
         }, { passive: true });
         surface.addEventListener('touchmove', event => {
             if (!touchStart) return;
             const touch = Array.from(event.touches).find(item => item.identifier === touchStart.id);
             if (!touch) return;
-            const x = Math.abs(touch.clientX - touchStart.x);
-            const y = Math.abs(touch.clientY - touchStart.y);
-            if (!touchStart.axis && Math.max(x, y) >= 8) touchStart.axis = x > y ? 'x' : 'y';
-            if (touchStart.axis === 'x' && event.cancelable) event.preventDefault();
+            const dx = touch.clientX - touchStart.x;
+            const dy = touch.clientY - touchStart.y;
+            if (!touchStart.axis && Math.max(Math.abs(dx), Math.abs(dy)) >= 6) {
+                touchStart.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+                if (touchStart.axis === 'x') touchStart.at = performance.now();
+            }
+            touchStart.last = touch.clientX;
+            if (touchStart.axis !== 'x') return;
+            if (event.cancelable) event.preventDefault();
+            // 用 transform 跟手，不再等 touchend 才动，滑动过程就顺了
+            followSwipe(dx);
         }, { passive: false });
-        surface.addEventListener('touchcancel', () => { touchStart = null; });
+        surface.addEventListener('touchcancel', () => { touchStart = null; clearOffset(); });
         surface.addEventListener('touchend', event => {
             if (!touchStart) return;
             const start = touchStart;
             const touch = Array.from(event.changedTouches).find(item => item.identifier === start.id);
             if (!touch) return;
             touchStart = null;
-            if (start.axis === 'y') return;
+            if (start.axis === 'y') { clearOffset(); return; }
             if (finishSwipe(start, touch)) {
                 if (event.cancelable) event.preventDefault();
             }
@@ -356,12 +398,11 @@
             pages.forEach((item, i) => { item.inert = i !== page; });
             if (page) syncTogether();
         }
-        bindSwipe(carousel, direction => go(page + direction));
+        bindSwipe(carousel, direction => go(page + direction), direction => page + direction >= 0 && page + direction <= 1);
         carousel.addEventListener('keydown', event => {
             if (!event.target.closest('input') && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
                 event.preventDefault();
-                go(page + (event.key === 'ArrowRight' ? 1 : -1));
-                carousel.focus();
+                go(page + (event.key === 'ArrowRight' ? 1 : -1));                carousel.focus();
             }
         });
         window.addEventListener('pageshow', syncTogether);
@@ -405,7 +446,7 @@
         else toggleOptions(false);
     });
 
-    bindSwipe(pages, direction => selectPage(currentPage + direction));
+    bindSwipe(pages, direction => selectPage(currentPage + direction), direction => currentPage + direction >= 0 && currentPage + direction < slides.length);
     pages.addEventListener('keydown', event => {
         if (event.target !== pages || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
         event.preventDefault();

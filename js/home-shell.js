@@ -788,7 +788,7 @@
   if(!note||!note.text)return;
   const text=String(note.text).trim();
   if(!text)return;
-  try{window._sendPartnerNotification?.(note.name||'传讯',text);}catch(e){}
+  try{window._sendPartnerNotification?.(note.name||'yloveq',text);}catch(e){}
  }
  function messageNotice(m){
   const descriptor=window.XavierConversations?.describeMessage(m);

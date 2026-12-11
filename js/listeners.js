@@ -1950,7 +1950,8 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         editModeIndex = index;
         newSongTitle.value = song.title;
         newSongSub.value = song.sub;
-        newSongUrl.value = song.url;
+        // 网易云歌曲存的是 neId，直链每次播放现取，编辑时回填 ID 才能继续生效
+        newSongUrl.value = song.url || (song.neId ? String(song.neId) : '');
         modalTitleElem.innerText = "编辑歌曲信息";
         confirmAddSongBtn.innerText = "保存修改";
         showModal(addSongModal);
@@ -2208,7 +2209,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
             confirmAddSongBtn.disabled = true;
             try {
                 url = await resolvePlayableUrl(rawUrl, [title, sub].filter(Boolean).join(' '));
-                neId = parsedNe.short ? null : String(parsedNe);
+                neId = typeof parsedNe === 'string' ? parsedNe : null;
             } catch (e) {
                 showNotification(e.message || '获取播放地址失败', 'error');
                 confirmAddSongBtn.disabled = false;
@@ -2247,77 +2248,62 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
     });
 
     // ===== 网易云：链接解析 / 搜索 / 播放地址换取 =====
-    const NE_API = 'https://music-api.gdstudio.xyz/api.php';
+    // 2leo 是网易云原生接口的镜像，支持 search / cloudsearch / playlist / song/url
+    const NE_API = 'https://api.2leo.top';
     const neCache = new Map();
-    // 接口限流：10 秒内不超过 5 次，413/503 会直接失败，所以串行排队 + 限速 + 重试
     let neQueue = Promise.resolve();
-    let neLastAt = 0;
-    const NE_GAP = 420;
-    const neRequest = async (params) => {
-        const wait = Math.max(0, neLastAt + NE_GAP - Date.now());
-        if (wait) await new Promise(r => setTimeout(r, wait));
-        neLastAt = Date.now();
-        const query = new URLSearchParams(params).toString();
-        let resp = await fetch(NE_API + '?' + query, { cache: 'no-store' });
+    const neRequest = async (path, params) => {
+        const query = new URLSearchParams(params || {}).toString();
+        const resp = await fetch(NE_API + path + (query ? '?' + query : ''), { cache: 'no-store' });
         if (resp.status === 429 || resp.status === 503) {
-            await new Promise(r => setTimeout(r, 1600));
-            neLastAt = Date.now();
-            resp = await fetch(NE_API + '?' + query, { cache: 'no-store' });
+            await new Promise(r => setTimeout(r, 1200));
+            const retry = await fetch(NE_API + path + (query ? '?' + query : ''), { cache: 'no-store' });
+            if (!retry.ok) throw new Error('网络错误 ' + retry.status);
+            return retry.json();
         }
         if (!resp.ok) throw new Error('网络错误 ' + resp.status);
         return resp.json();
     };
-    const neFetchJson = (params) => {
-        const task = neQueue.then(() => neRequest(params), () => neRequest(params));
+    const neFetchJson = (path, params) => {
+        const task = neQueue.then(() => neRequest(path, params), () => neRequest(path, params));
         neQueue = task.catch(() => {});
         return task;
     };
-    // 接口有时候把结果包成数组、有时候直接给一个对象，统一取第一个
-    const neFirst = (data) => Array.isArray(data) ? (data[0] || null) : (data && typeof data === 'object' ? data : null);
-    const neList = (data) => Array.isArray(data) ? data : (data && typeof data === 'object' ? [data] : []);
-    // 网易云源对 VIP / 付费曲目返回空地址，此时拿歌名+歌手去别的音源找同一首歌
-    const neFallbackResolve = async (hint) => {
-        if (!hint) return '';
-        for (const source of ['joox', 'bilibili']) {
-            try {
-                const found = await neFetchJson({ types: 'search', source, name: hint, count: 1, pages: 1 });
-                const hit = neFirst(found);
-                if (!hit || !hit.id) continue;
-                const data = await neFetchJson({ types: 'url', source, id: hit.id, br: 320 });
-                const url = neFirst(data)?.url;
-                if (url && /^https:/.test(url)) return url;
-            } catch (e) {}
-        }
-        return '';
-    };
+    // 接口把地址写成 http://，HTTPS 页面会被浏览器按混合内容拦掉，统一升级
+    const toHttps = (url) => url ? String(url).replace(/^http:\/\//i, 'https://') : '';
+
     // 登录后走自己的账号取直链，VIP 曲目这时才有地址
     const neResolveByAccount = async (id) => {
         const ck = neCookieParam();
         if (!ck) return '';
         try {
-            const resp = await fetch('https://api.2leo.top/song/url/v1?id=' + encodeURIComponent(id) +
-                '&level=exhigh&cookie=' + encodeURIComponent(ck), { cache: 'no-store' });
-            if (!resp.ok) return '';
-            const data = await resp.json();
-            const url = neFirst(data?.data)?.url || '';
-            return url && /^https?:/.test(url) ? url : '';
+            const data = await neFetchJson('/song/url/v1', {
+                id: String(id), level: 'exhigh', cookie: ck, timestamp: Date.now()
+            });
+            const url = toHttps(data?.data?.[0]?.url || '');
+            return /^https:\/\//.test(url) ? url : '';
         } catch (e) {
             return '';
         }
     };
-    const neResolveUrl = async (id, hint) => {
-        const key = String(id);
-        if (neCache.has(key)) return neCache.get(key);
-        let url = await neResolveByAccount(key);
-        if (!url) {
-            try {
-                const data = await neFetchJson({ types: 'url', source: 'netease', id: key, br: 320 });
-                url = neFirst(data)?.url || '';
-            } catch (e) {}
+    const neResolveAnonymous = async (id) => {
+        try {
+            const data = await neFetchJson('/song/url', { id: String(id), timestamp: Date.now() });
+            const url = toHttps(data?.data?.[0]?.url || '');
+            return /^https:\/\//.test(url) ? url : '';
+        } catch (e) {
+            return '';
         }
-        if (!url) url = await neFallbackResolve(String(hint || '').trim());
-        if (!url) throw new Error('这首歌拿不到播放地址，可能已下架或被版权限制');
-        neCache.set(key, url);
+    };
+    const neResolveUrl = async (id) => {
+        const key = String(id);
+        const hit = neCache.get(key);
+        // 网易云直链带时间戳，大约 20 分钟过期，缓存超过 10 分钟就重新取
+        if (hit && Date.now() - hit.at < 600000) return hit.url;
+        let url = await neResolveByAccount(key);
+        if (!url) url = await neResolveAnonymous(key);
+        if (!url) throw new Error('这首歌拿不到播放地址，可能已下架或需要 VIP（请扫码登录后重试）');
+        neCache.set(key, { url, at: Date.now() });
         return url;
     };
     const extractNeId = (text) => {
@@ -2326,11 +2312,20 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         if (direct) return direct[0];
         const fromSong = /music\.163\.com\/(?:#\/)?song\?id=(\d+)/.exec(raw);
         if (fromSong) return fromSong[1];
+        const fromPlaylist = /music\.163\.com\/(?:#\/)?(?:playlist|discover\/toplist)\?id=(\d+)/.exec(raw);
+        if (fromPlaylist) return { playlist: fromPlaylist[1] };
+        const fromMy = /music\.163\.com\/playlist\?id=(\d+)/.exec(raw);
+        if (fromMy) return { playlist: fromMy[1] };
         const fromShort = /163cn\.tv\/([A-Za-z0-9]+)/.exec(raw);
         if (fromShort) return { short: fromShort[1] };
         return null;
     };
-    const neArtist = (item) => Array.isArray(item.artist) ? item.artist.join(' / ') : (item.artist || '');
+    // 搜索结果是网易云原生结构：歌手在 ar[]，旧接口是 artist
+    const neArtist = (item) => {
+        if (Array.isArray(item.ar)) return item.ar.map(a => a.name).filter(Boolean).join(' / ');
+        if (Array.isArray(item.artist)) return item.artist.join(' / ');
+        return item.artist || '';
+    };
 
     const neResults = document.getElementById('ne-search-results');
     const neSearchInput = document.getElementById('ne-search-input');
@@ -2357,8 +2352,8 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         if (!keyword) return;
         if (neResults) neResults.innerHTML = '<div style="font-size:12px;color:var(--text-secondary);padding:8px;">搜索中…</div>';
         try {
-            const data = await neFetchJson({ types: 'search', source: 'netease', name: keyword, count: 12, pages: 1 });
-            renderNeResults(neList(data));
+            const data = await neFetchJson('/cloudsearch', { keywords: keyword, limit: 12, type: 1, timestamp: Date.now() });
+            renderNeResults(data?.result?.songs || []);
         } catch (e) {
             if (neResults) neResults.innerHTML = '<div style="font-size:12px;color:var(--text-secondary);padding:8px;">搜索失败：' + escapeHtmlText(String(e.message || '网络异常')) + '</div>';
         }
@@ -2384,11 +2379,102 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
     const resolvePlayableUrl = async (rawUrl, hint) => {
         const ne = extractNeId(rawUrl);
         if (!ne) return rawUrl;
+        if (ne.playlist) throw new Error('这是歌单链接，请用上面的「导入」按钮');
         if (ne.short) throw new Error('短链需要先在浏览器打开一次，把完整链接贴进来');
         return neResolveUrl(ne, hint);
     };
     window.resolvePlayableUrl = resolvePlayableUrl;
     window.neResolveUrl = neResolveUrl;
+
+    // ===== 歌单整单导入 =====
+    const nePlaylistInput = document.getElementById('ne-playlist-input');
+    const nePlaylistBtn = document.getElementById('ne-playlist-btn');
+    const nePlaylistStatus = document.getElementById('ne-playlist-status');
+
+    const setNePlaylistStatus = (text, isErr) => {
+        if (!nePlaylistStatus) return;
+        nePlaylistStatus.style.display = text ? 'block' : 'none';
+        nePlaylistStatus.style.color = isErr ? '#e05a4f' : 'var(--text-secondary)';
+        nePlaylistStatus.textContent = text || '';
+    };
+
+    const nePlaylistId = (text) => {
+        const parsed = extractNeId(text);
+        if (parsed && typeof parsed === 'object' && parsed.playlist) return parsed.playlist;
+        const loose = /(?:playlist|toplist)[^0-9]{0,20}(\d{5,})/.exec(String(text || ''));
+        return loose ? loose[1] : '';
+    };
+
+    const importNePlaylist = async () => {
+        const raw = (nePlaylistInput?.value || '').trim();
+        if (!raw) { setNePlaylistStatus('先把歌单链接粘进来', true); return; }
+        const pid = nePlaylistId(raw);
+        if (!pid) { setNePlaylistStatus('没认出歌单 ID，链接里应该带 playlist?id=数字', true); return; }
+
+        if (nePlaylistBtn) nePlaylistBtn.disabled = true;
+        try {
+            setNePlaylistStatus('正在读取歌单信息…');
+            // 带上登录凭证，自己的私密歌单也能读；没登录就是公开访问
+            const ck = neCookieParam();
+            const detail = await neFetchJson('/playlist/detail', ck ? { id: pid, cookie: ck, timestamp: Date.now() } : { id: pid, timestamp: Date.now() });
+            const meta = detail?.playlist;
+            if (!meta) throw new Error('歌单不存在或接口没返回数据');
+            const total = Number(meta.trackCount) || 0;
+            setNePlaylistStatus('《' + meta.name + '》共 ' + total + ' 首，正在拉取…');
+
+            const all = [];
+            let offset = 0;
+            // 接口单次最多返回 1000 首，按页拉直到拿满
+            while (offset < total || offset === 0) {
+                const page = await neFetchJson('/playlist/track/all', ck
+                    ? { id: pid, limit: 500, offset, cookie: ck, timestamp: Date.now() }
+                    : { id: pid, limit: 500, offset, timestamp: Date.now() });
+                const list = Array.isArray(page?.songs) ? page.songs : [];
+                if (!list.length) break;
+                all.push(...list);
+                offset += list.length;
+                if (all.length >= total) break;
+                setNePlaylistStatus('《' + meta.name + '》已拉取 ' + all.length + '/' + total + ' 首…');
+                if (offset > 5000) break;
+            }
+            if (!all.length) throw new Error('这个歌单里没有拉到歌曲');
+
+            // 已经在歌单里的 neId 记下来，重复导入不会出现两份
+            const exists = new Set(songs.filter(s => s.neId).map(s => String(s.neId)));
+            const added = [];
+            for (const item of all) {
+                const id = String(item.id || '');
+                if (!id || exists.has(id)) continue;
+                exists.add(id);
+                added.push({
+                    title: item.name || '未命名',
+                    sub: neArtist(item) || (item.al?.name || '未知艺术家'),
+                    url: '',
+                    isCustom: true,
+                    neId: id
+                });
+            }
+            if (!added.length) {
+                setNePlaylistStatus('这 ' + all.length + ' 首都在歌单里了，没有新增', true);
+                return;
+            }
+            // 插到最前面，保持歌单原有顺序
+            songs.unshift(...added);
+            savePlaylist();
+            updatePlaylistHighlight();
+            if (!audio.getAttribute('src') && songs.length) loadSong(0);
+            setNePlaylistStatus('导入完成：新增 ' + added.length + ' 首' + (all.length > added.length ? '，跳过重复 ' + (all.length - added.length) + ' 首' : ''));
+            showNotification('已导入 ' + added.length + ' 首歌', 'success');
+            if (nePlaylistInput) nePlaylistInput.value = '';
+        } catch (e) {
+            setNePlaylistStatus('导入失败：' + String(e.message || '网络异常'), true);
+        } finally {
+            if (nePlaylistBtn) nePlaylistBtn.disabled = false;
+        }
+    };
+
+    nePlaylistBtn?.addEventListener('click', importNePlaylist);
+    nePlaylistInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); importNePlaylist(); } });
 
     // ===== 网易云扫码登录：登录后 VIP 歌曲用自己的账号取直链 =====
     // 登录接口支持 ?cookie= 传凭证，纯静态站点也能用；只存 MUSIC_U 这一个键

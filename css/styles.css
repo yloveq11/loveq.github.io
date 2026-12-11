@@ -6751,9 +6751,12 @@
     justify-content: space-between;
     padding: 10px 15px;
     border-bottom: 1px solid transparent;
-    transition: all 0.2s ease;
+    transition: background-color 0.2s ease;
     cursor: pointer;
     gap: 10px;
+    /* 歌单可能几百首，滑动手势带动整个面板位移时只绘制可见的几行 */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 57px;
         }
 
         .playlist-item:hover {
@@ -12498,6 +12501,8 @@ html[data-theme="dark"] .memory-chat-result-outcome[data-winner="partner"] { col
 .music-options input { accent-color: var(--accent-color); }
 .music-options > button:hover { background: rgba(var(--accent-color-rgb), .12); }
 .music-dialog-pages {
+    --swipe-base: 0%;
+    --swipe-dx: 0px;
     display: grid;
     grid-template-columns: repeat(2, 100%);
     grid-template-rows: minmax(0, 1fr);
@@ -12505,9 +12510,18 @@ html[data-theme="dark"] .memory-chat-result-outcome[data-winner="partner"] { col
     width: 100%;
     min-height: 0;
     touch-action: pan-y;
-    transition: transform .24s ease;
+    transform: translate3d(calc(var(--swipe-base) + var(--swipe-dx)), 0, 0);
+    transition: transform .26s cubic-bezier(.22, .61, .36, 1);
+    will-change: transform;
+    backface-visibility: hidden;
 }
-.music-dialog-pages[data-page="1"] { transform: translateX(-100%); }
+.music-dialog-pages.swiping { transition: none; }
+/* 拖动时整屏磨砂会让每一帧都重算模糊，手势期间先关掉，松手立刻恢复 */
+.modal.is-swiping {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+.music-dialog-pages[data-page="1"] { --swipe-base: -100%; }
 .music-dialog-page { min-width: 0; min-height: 0; }
 #music-songs-page .playlist-header { padding-inline: 16px; }
 #music-songs-page .playlist-content { overscroll-behavior: contain; touch-action: pan-y; }
@@ -12649,14 +12663,20 @@ html[data-theme="dark"] #music-player-modal .music-dialog {
     -webkit-backdrop-filter: none;
 }
 .music-home-carousel {
+    --swipe-base: 0%;
+    --swipe-dx: 0px;
     display: grid;
     grid-template-columns: 100% 100%;
     width: 100%;
     touch-action: pan-y;
     user-select: none;
-    transition: transform .24s ease;
+    transform: translate3d(calc(var(--swipe-base) + var(--swipe-dx)), 0, 0);
+    transition: transform .26s cubic-bezier(.22, .61, .36, 1);
+    will-change: transform;
+    backface-visibility: hidden;
 }
-.music-home-carousel[data-page="1"] { transform: translateX(-100%); }
+.music-home-carousel.swiping { transition: none; }
+.music-home-carousel[data-page="1"] { --swipe-base: -100%; }
 .music-home-page {
     min-width: 0;
     min-height: 124px;

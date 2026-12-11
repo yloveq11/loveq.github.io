@@ -595,16 +595,16 @@ window._sendPartnerNotification = function(title, body) {
         var reg = window._notificationSW;
         if (!reg || !reg.active) {
             navigator.serviceWorker?.getRegistration().then(function (r) {
-                if (!r || !r.active) { try { new Notification(title || '传讯', opts); } catch (e) {} return; }
+                if (!r || !r.active) { try { new Notification(title || 'yloveq', opts); } catch (e) {} return; }
                 window._notificationSW = r;
-                r.showNotification(title || '传讯', opts).catch(function () {});
+                r.showNotification(title || 'yloveq', opts).catch(function () {});
             }).catch(function () {
-                try { new Notification(title || '传讯', opts); } catch (e) {}
+                try { new Notification(title || 'yloveq', opts); } catch (e) {}
             });
             return;
         }
-        reg.showNotification(title || '传讯', opts).catch(function () {
-            try { new Notification(title || '传讯', opts); } catch (e) {}
+        reg.showNotification(title || 'yloveq', opts).catch(function () {
+            try { new Notification(title || 'yloveq', opts); } catch (e) {}
         });
     } catch(e) {}
 };
@@ -621,7 +621,7 @@ window.handleNotifToggle = function(checkbox) {
             if (perm === 'granted') {
                 if (statusEl) statusEl.textContent = '✅ 已开启 — 当页面在后台时，收到消息会弹出系统通知';
                 localStorage.setItem('notifEnabled', '1');
-                try { new Notification('传讯通知已开启 ✨', { body: '你现在可以在后台收到消息提醒了', tag: 'notif-test' }); } catch(e) {}
+                try { new Notification('yloveq 通知已开启 ✨', { body: '你现在可以在后台收到消息提醒了', tag: 'notif-test' }); } catch(e) {}
             } else if (perm === 'denied') {
                 checkbox.checked = false;
                 if (statusEl) statusEl.textContent = '❌ 已被浏览器屏蔽。点地址栏左侧的锁图标 → 通知 → 允许，然后刷新页面重试';
