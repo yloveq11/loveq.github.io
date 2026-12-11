@@ -41,7 +41,7 @@
     <script src="https://cdn.jsdelivr.net/npm/localforage@1.10.0/dist/localforage.min.js"></script>
     <script src="js/lib/jszip.min.js"></script>
 
-    <link rel="stylesheet" href="css/styles.css?v=52">
+    <link rel="stylesheet" href="css/styles.css?v=54">
     <link rel="stylesheet" href="css/sticker-bubble.css?v=2">
     <link rel="stylesheet" href="css/period.css?v=11">
     <link rel="stylesheet" href="css/moment-status.css?v=17">
@@ -2856,8 +2856,13 @@
                         <button type="button" id="music-dialog-close" title="关闭" aria-label="关闭"><i class="fas fa-times"></i></button>
                     </div>
                 </div>
-                <div id="music-dialog-pages" class="music-dialog-pages" tabindex="0" aria-label="左右滑动切换歌曲和一起听">
-                    <div id="music-together-page" class="music-dialog-page music-together" aria-label="一起听">
+                <div class="music-tabs" role="tablist" aria-label="播放器视图">
+                    <button type="button" role="tab" class="music-tab is-active" data-music-page="0" aria-selected="true">正在播放</button>
+                    <button type="button" role="tab" class="music-tab" data-music-page="1" aria-selected="false">歌词</button>
+                    <button type="button" role="tab" class="music-tab" data-music-page="2" aria-selected="false">目录</button>
+                </div>
+                <div id="music-dialog-pages" class="music-dialog-pages" tabindex="0" aria-label="左右滑动切换播放、歌词和目录">
+                    <div id="music-together-page" class="music-dialog-page music-together" aria-label="正在播放">
                         <div id="music-pair" class="music-pair music-pair-overlap"></div>
                         <div id="music-session-time"></div>
                         <button type="button" id="music-session-action" class="mi-listening-badge" aria-label="结束一起听" title="结束一起听" hidden>
@@ -2874,7 +2879,12 @@
                             <button type="button" id="music-dialog-next" aria-label="下一首"><i class="fas fa-step-forward"></i></button>
                         </div>
                     </div>
-                    <div id="music-songs-page" class="music-dialog-page" aria-label="歌曲" inert><div class="playlist-popup" id="playlist"></div></div>
+                    <div id="music-lyrics-page" class="music-dialog-page music-lyrics" aria-label="歌词" inert>
+                        <div id="music-lyrics-scroll" class="music-lyrics-scroll">
+                            <div id="music-lyrics-body" class="music-lyrics-body"></div>
+                        </div>
+                    </div>
+                    <div id="music-songs-page" class="music-dialog-page" aria-label="目录" inert><div class="playlist-popup" id="playlist"></div></div>
                 </div>
             </div>
             <section id="music-options" class="music-options" aria-labelledby="music-options-title" hidden>
@@ -3223,7 +3233,7 @@
     <script src="js/features.js?v=10"></script>
     <script src="js/data.js?v=6"></script>
     <script src="js/onboarding.js?v=6"></script>
-    <script src="js/listeners.js?v=27"></script>
+    <script src="js/listeners.js?v=30"></script>
     <script src="js/features/game-invites.js?v=1"></script>
     <script src="js/features/memory-match.js?v=13"></script>
     <script src="js/features/game-quiet.js?v=2"></script>
@@ -3234,7 +3244,7 @@
     <script src="js/features/transfers.js?v=9"></script>
     <script src="js/features/red-packets.js?v=8"></script>
     <script src="js/features/home-image-crop.js?v=5"></script>
-    <script src="js/features/music-player.js?v=13"></script>
+    <script src="js/features/music-player.js?v=15"></script>
     <script src="js/home-shell.js?v=29"></script>
     <script src="js/features/transmission-guide.js?v=5"></script>
     <script src="js/app.js?v=14"></script>

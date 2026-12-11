@@ -12,11 +12,18 @@
     const optionsButton = $('music-options-open');
     const floatSetting = $('music-float-enabled');
     const slides = Array.from(pages.children);
+    const tabs = Array.from(document.querySelectorAll('.music-tab'));
     let currentPage = 0;
     const title = $('music-title');
     const subtitle = $('music-subtitle');
     const mode = $('mode-btn');
     const progress = $('music-dialog-progress');
+    const lyricsScroll = $('music-lyrics-scroll');
+    const lyricsBody = $('music-lyrics-body');
+    let lyricLines = [];
+    let lyricToken = 0;
+    let lyricActive = -1;
+    let lyricKey = '';
     let opener;
     let compressImage;
     let homeCard;
@@ -28,6 +35,12 @@
         currentPage = Math.max(0, Math.min(page, slides.length - 1));
         pages.dataset.page = currentPage;
         slides.forEach((slide, index) => { slide.inert = currentPage !== index; });
+        tabs.forEach(tab => {
+            const active = Number(tab.dataset.musicPage) === currentPage;
+            tab.classList.toggle('is-active', active);
+            tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        if (currentPage === 1) renderLyrics();
     }
 
     function toggleOptions(show, focus = true) {
@@ -162,6 +175,85 @@
         if (element.textContent !== value) element.textContent = value;
     }
 
+    function lyricPlaceholder(text, tip) {
+        const wrap = document.createElement('div');
+        wrap.className = 'music-lyrics-placeholder';
+        wrap.textContent = text;
+        if (tip) {
+            const small = document.createElement('div');
+            small.className = 'music-lyrics-tip';
+            small.textContent = tip;
+            wrap.append(small);
+        }
+        lyricsBody.replaceChildren(wrap);
+    }
+
+    function renderLyrics() {
+        const info = window.MusicLibrary?.current?.();
+        const hasTrack = Boolean(audio.getAttribute('src')) || Boolean(info);
+        if (!hasTrack) {
+            lyricLines = [];
+            lyricKey = '';
+            lyricActive = -1;
+            lyricPlaceholder('还没有在听的歌曲');
+            return;
+        }
+        if (!info?.neId) {
+            lyricLines = [];
+            lyricKey = '';
+            lyricActive = -1;
+            lyricPlaceholder('这首歌没有歌词', '本地音频或外链音频暂时拿不到歌词');
+            return;
+        }
+        const key = info.neId + '@' + info.title;
+        if (key === lyricKey) return;
+        lyricKey = key;
+        lyricLines = [];
+        lyricActive = -1;
+        const token = ++lyricToken;
+        lyricPlaceholder('歌词加载中…');
+        window.neLyric?.(info.neId).then(result => {
+            if (token !== lyricToken) return;
+            lyricLines = result?.lines || [];
+            if (!lyricLines.length) {
+                lyricPlaceholder('这首歌暂无歌词');
+                return;
+            }
+            const frag = document.createDocumentFragment();
+            for (const line of lyricLines) {
+                const element = document.createElement('div');
+                element.className = 'music-lyric-line';
+                element.textContent = line.text;
+                frag.append(element);
+            }
+            lyricsBody.replaceChildren(frag);
+            lyricsScroll.scrollTop = 0;
+            syncLyric(audio.currentTime, true);
+        }).catch(() => {
+            if (token !== lyricToken) return;
+            lyricPlaceholder('歌词加载失败', '检查网络后切歌重试');
+        });
+    }
+
+    function syncLyric(time, force) {
+        if (!lyricLines.length) return;
+        if (lyricLines[0].time < 0) return;
+        let index = -1;
+        for (let i = 0; i < lyricLines.length; i++) {
+            if (lyricLines[i].time <= time + 0.15) index = i;
+            else break;
+        }
+        if (index === lyricActive && !force) return;
+        lyricActive = index;
+        const rows = lyricsBody.children;
+        for (let i = 0; i < rows.length; i++) rows[i].classList.toggle('is-current', i === index);
+        const active = rows[index];
+        if (!active || currentPage !== 1) return;
+        // 当前行停在视野中部偏上，下面留出后续歌词，视线不用来回追
+        const offset = active.offsetTop - lyricsScroll.clientHeight * 0.42;
+        lyricsScroll.scrollTo({ top: Math.max(0, offset), behavior: force ? 'auto' : 'smooth' });
+    }
+
     function syncTogether() {
         const api = window.MusicInvite;
         if (!api?.stats || typeof settings === 'undefined') return;
@@ -208,8 +300,7 @@
         play.querySelector('i').className = playing ? 'fas fa-pause' : 'fas fa-play';
         play.setAttribute('aria-label', playing ? '暂停' : '播放');
         for (const id of ['music-dialog-play', 'music-dialog-prev', 'music-dialog-next']) $(id).disabled = !hasTrack;
-        const modeCopy = $('music-dialog-mode');
-        if (modeCopy.dataset.mode !== mode.dataset.mode) {
+        const modeCopy = $('music-dialog-mode');        if (modeCopy.dataset.mode !== mode.dataset.mode) {
             modeCopy.dataset.mode = mode.dataset.mode;
             modeCopy.replaceChildren(mode.querySelector('svg[style*="block"]')?.cloneNode(true) || mode.firstElementChild.cloneNode(true));
             modeCopy.firstElementChild.removeAttribute('id');
@@ -217,6 +308,7 @@
             modeCopy.title = mode.title;
             modeCopy.setAttribute('aria-label', mode.getAttribute('aria-label') || mode.title);
         }
+        syncLyric(audio.currentTime);
     }
 
     function setupBackground(kind, target) {
@@ -452,6 +544,7 @@
         event.preventDefault();
         selectPage(currentPage + (event.key === 'ArrowRight' ? 1 : -1));
     });
+    for (const tab of tabs) tab.addEventListener('click', () => selectPage(Number(tab.dataset.musicPage)));
     for (const id of ['mode', 'prev', 'play', 'next']) {
         $('music-dialog-' + id).addEventListener('click', () => $(id + '-btn').click());
     }
@@ -465,6 +558,9 @@
         audio.addEventListener(event, syncPlayer);
     }
     window.addEventListener('music-together-change', syncTogether);
+    window.addEventListener('music-library-change', () => {
+        if (currentPage === 1) renderLyrics();
+    });
     window.MusicPlayer = { open, setupHome, refreshTogether: syncTogether, useChatInviteTarget };
 })();
 

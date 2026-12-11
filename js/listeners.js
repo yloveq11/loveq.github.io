@@ -1892,6 +1892,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         }
         document.getElementById('progress-bar').style.width = '0%';
         updatePlaylistHighlight();
+        window.MusicLibrary?.notify();
     }
 
     function togglePlay() {
@@ -1953,6 +1954,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
             showNotification('歌单保存失败，存储空间可能已满', 'error');
         });
         renderPlaylist();
+        window.MusicLibrary?.notify();
     }
 
     function openEditModal(index) {
@@ -1984,7 +1986,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         const header = document.createElement('div');
         header.className = 'playlist-header';
         header.innerHTML = `
-    <div class="pl-header-title">˙°ʚᕱ⑅ᕱɞ°˙</div>
+    <div class="pl-header-title">目录<span class="pl-header-count">${songs.length} 首</span></div>
     <div class="pl-header-actions">
         <button class="pl-icon-btn" id="pl-manage-btn" title="歌单管理"><i class="fas fa-folder-open"></i></button>
         <button class="pl-icon-btn ${isSearchVisible ? 'active' : ''}" id="pl-search-toggle" title="搜索"><i class="fas fa-search"></i></button>
@@ -2207,6 +2209,30 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         if (contentDiv) renderListContent(contentDiv);
     }
 
+    // 供歌词 / 目录使用：只读取当前曲目，不改变播放逻辑
+    const currentSongInfo = () => {
+        const song = songs[currentIndex];
+        if (!song) return null;
+        // 内置曲目存的是网易云外链，ID 在 URL 里，取出 ID 才能查歌词
+        let neId = song.neId ? String(song.neId) : '';
+        if (!neId && song.url) {
+            const hit = /music\.163\.com\/song\/media\/outer\/url\?id=(\d+)/.exec(String(song.url));
+            if (hit) neId = hit[1];
+        }
+        return {
+            title: song.title || '',
+            sub: song.sub || '',
+            neId,
+            index: currentIndex,
+            total: songs.length
+        };
+    };
+    window.MusicLibrary = {
+        current: currentSongInfo,
+        total: () => songs.length,
+        notify: () => window.dispatchEvent(new CustomEvent('music-library-change'))
+    };
+
     confirmAddSongBtn.addEventListener('click', async () => {
         const title = newSongTitle.value.trim();
         const sub = newSongSub.value.trim();
@@ -2330,8 +2356,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         neCache.set(key, { url, at: Date.now() });
         return url;
     };
-    const extractNeId = (text) => {
-        const raw = String(text || '').trim();
+    const extractNeId = (text) => {        const raw = String(text || '').trim();
         const direct = /^\d{4,}$/.exec(raw);
         if (direct) return direct[0];
         const fromSong = /music\.163\.com\/(?:#\/)?song\?id=(\d+)/.exec(raw);
@@ -2409,6 +2434,50 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
     };
     window.resolvePlayableUrl = resolvePlayableUrl;
     window.neResolveUrl = neResolveUrl;
+
+    // ===== 歌词 =====
+    const neLyricCache = new Map();
+    const parseLrc = (text) => {
+        const lines = [];
+        const stamp = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+        for (const raw of String(text || '').split(/\r?\n/)) {
+            const tags = [];
+            let match;
+            stamp.lastIndex = 0;
+            while ((match = stamp.exec(raw))) {
+                const ms = match[3] ? Number(match[3].padEnd(3, '0')) : 0;
+                tags.push(Number(match[1]) * 60 + Number(match[2]) + ms / 1000);
+            }
+            if (!tags.length) continue;
+            const content = raw.replace(/\[[^\]]*\]/g, '').trim();
+            if (!content) continue;
+            for (const time of tags) lines.push({ time, text: content });
+        }
+        lines.sort((a, b) => a.time - b.time);
+        return lines;
+    };
+
+    const neLyric = async (id) => {
+        const key = String(id);
+        if (neLyricCache.has(key)) return neLyricCache.get(key);
+        const task = (async () => {
+            try {
+                const data = await neFetchJson('/lyric', { id: key, timestamp: Date.now() });
+                const original = data?.lrc?.lyric || '';
+                const lines = parseLrc(original);
+                if (lines.length) return { lines, extra: [] };
+                // 没有时间轴时退化成纯文本，按行铺开
+                const plain = String(original).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+                return { lines: plain.map(text => ({ time: -1, text })), extra: [] };
+            } catch (e) {
+                return { lines: [], extra: [] };
+            }
+        })();
+        neLyricCache.set(key, task);
+        return task;
+    };
+    window.neLyric = neLyric;
+    window.parseLrc = parseLrc;
 
     // ===== 歌单整单导入 =====
     const nePlaylistInput = document.getElementById('ne-playlist-input');
