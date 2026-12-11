@@ -1839,6 +1839,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
     let isPlaying = false;
     let pendingAutoPlay = false;
     let loadingNeTrack = false;
+    let neLoadToken = 0;
     const modeKey = APP_PREFIX + 'musicPlayMode';
     const lastTrackKey = APP_PREFIX + 'musicLastPlayedTrack';
     const modeLabels = { sequence: '顺序播放', single: '单曲循环', shuffle: '随机播放' };
@@ -1872,12 +1873,15 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
             // 网易云直链带时间戳会过期，每次播放重新换取
             audio.removeAttribute('src');
             loadingNeTrack = true;
+            const token = ++neLoadToken;
             window.neResolveUrl?.(song.neId, [song.title, song.sub].filter(Boolean).join(' ')).then(url => {
-                if (songs[index] !== song) { loadingNeTrack = false; return; }
+                // 期间用户又点了别的歌，这次结果作废，避免串台
+                if (token !== neLoadToken) return;
                 loadingNeTrack = false;
                 audio.src = url;
                 if (wantPlay) audio.play().catch(() => {});
             }).catch(e => {
+                if (token !== neLoadToken) return;
                 loadingNeTrack = false;
                 showNotification(e.message || '这首歌暂时播放不了', 'error');
             });
@@ -1892,6 +1896,13 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
 
     function togglePlay() {
         if (!audio.getAttribute('src')) {
+            // 网易云歌曲要异步换直链，取址期间 src 是空的，不能当成空歌单
+            if (loadingNeTrack) return;
+            if (songs.length) {
+                pendingAutoPlay = true;
+                loadSong(currentIndex);
+                return;
+            }
             showNotification('播放列表为空', 'warning');
             return;
         }
@@ -1925,7 +1936,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         else if (playMode === 'shuffle') currentIndex = Math.floor(Math.random() * songs.length);
         else currentIndex = (currentIndex + 1) % songs.length;
         if (playMode !== 'single') { pendingAutoPlay = shouldPlay; loadSong(currentIndex); }
-        if (shouldPlay) audio.play().catch(() => {});
+        if (shouldPlay && audio.getAttribute('src')) audio.play().catch(() => {});
     }
 
     function prevSong() {
@@ -1933,7 +1944,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         currentIndex = (currentIndex - 1 + songs.length) % songs.length;
         pendingAutoPlay = isPlaying;
         loadSong(currentIndex);
-        if (isPlaying) audio.play().catch(() => {});
+        if (isPlaying && audio.getAttribute('src')) audio.play().catch(() => {});
     }
 
     function savePlaylist() {
@@ -2178,9 +2189,13 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
             div.addEventListener('click', (e) => {
                 e.stopPropagation();
                 currentIndex = realIndex;
+                // 网易云歌曲换址是异步的，先标记待播，等地址回来自动播
+                if (!isPlaying) pendingAutoPlay = true;
                 loadSong(currentIndex);
-                if (!isPlaying) togglePlay();
-                else audio.play().catch(() => {});
+                if (audio.getAttribute('src')) {
+                    if (!isPlaying) togglePlay();
+                    else audio.play().catch(() => {});
+                }
             });
 
             container.appendChild(div);
@@ -2302,6 +2317,15 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         if (hit && Date.now() - hit.at < 600000) return hit.url;
         let url = await neResolveByAccount(key);
         if (!url) url = await neResolveAnonymous(key);
+        // 代理接口挂掉时兜底：网易官方外链会 302 到真实音频，免费歌曲照样能放
+        if (!url) {
+            try {
+                const resp = await fetch('https://music.163.com/song/media/outer/url?id=' + key + '.mp3', {
+                    method: 'HEAD', redirect: 'follow', cache: 'no-store'
+                });
+                if (resp.ok && /music\.126\.net/.test(resp.url)) url = toHttps(resp.url);
+            } catch (e) {}
+        }
         if (!url) throw new Error('这首歌拿不到播放地址，可能已下架或需要 VIP（请扫码登录后重试）');
         neCache.set(key, { url, at: Date.now() });
         return url;
