@@ -3,6 +3,21 @@
             catch (e) { console.error('Error getting item:', e); return null; }
         }
 
+        function appHistoryStart() {
+            if (typeof sessionList === 'undefined') return null;
+            const starts = sessionList.map(session => session.createdAt)
+                .filter(time => Number.isFinite(time) && time > 0 && time <= Date.now());
+            return starts.length ? Math.min(...starts) : null;
+        }
+
+        function canGenerateHistoryForDate(date) {
+            const start = appHistoryStart();
+            if (start === null) return true;
+            const end = new Date(date + 'T00:00:00');
+            end.setDate(end.getDate() + 1);
+            return end.getTime() > start;
+        }
+
         function safeSetItem(key, value) {
             try {
                 if (typeof value === 'object') value = JSON.stringify(value);
@@ -15,6 +30,13 @@
             catch (e) { console.error('Error removing item:', e); }
         }
 
+function isStickerMessage(message) {
+    if (message.type === 'sticker' || message.isSticker === true) return true;
+    if (!message.image || message.isSticker === false || (message.type && message.type !== 'normal')) return false;
+    return window.myStickerLibrary?.includes(message.image) === true ||
+        window.stickerLibrary?.includes(message.image) === true;
+}
+
 function getRandomItem(arr) {
     if (!arr || arr.length === 0) return null;
     return arr[Math.floor(Math.random() * arr.length)];
@@ -23,6 +45,17 @@ function getRandomItem(arr) {
 function normalizeStringStrict(s) {
     if (typeof s !== 'string') return '';
     return s.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function normalizePartnerMoodLabels(labels) {
+    if (!Array.isArray(labels)) return [];
+    const texts = labels.filter(label => typeof label === 'string').map(label => label.trim());
+    return deduplicateContentArray(texts, window.WydMeal?.builtInMoodLabels?.() || []).result;
+}
+
+function escapeHtmlText(text) {
+    const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+    return text.replace(/[&<>"]/g, char => entities[char]);
 }
 
 function deduplicateContentArray(arr, baseSystemArray = []) {
@@ -131,6 +164,71 @@ function deduplicateContentArray(arr, baseSystemArray = []) {
             } catch(e) {}
         };
 
+        // iOS 风格提示音：多音符序列，用 WebAudio 现场合成，不依赖任何外链文件
+        const IOS_TONES = {
+            ios_tritone: { gain: 0.5, notes: [
+                { f: 1046.5, t: 0,    d: 0.09, type: 'sine' },
+                { f: 784.0,  t: 0.09, d: 0.17, type: 'sine' }
+            ]},
+            ios_note: { gain: 0.5, notes: [
+                { f: 1318.5, t: 0, d: 0.55, type: 'sine', harm: 2 }
+            ]},
+            ios_chord: { gain: 0.42, notes: [
+                { f: 1046.5, t: 0,    d: 0.46, type: 'triangle' },
+                { f: 1318.5, t: 0.02, d: 0.46, type: 'triangle' },
+                { f: 1568.0, t: 0.04, d: 0.46, type: 'triangle' }
+            ]},
+            ios_bell: { gain: 0.44, notes: [
+                { f: 1568.0, t: 0, d: 0.72, type: 'sine' },
+                { f: 1568.0, t: 0, d: 0.5,  type: 'sine', glide: 1.0 }
+            ]},
+            ios_pulse: { gain: 0.5, notes: [
+                { f: 1174.7, t: 0,    d: 0.07, type: 'square' },
+                { f: 1174.7, t: 0.11, d: 0.09, type: 'square' }
+            ]},
+            ios_drop: { gain: 0.45, notes: [
+                { f: 1200, t: 0, d: 0.3, type: 'sine', glide: 0.55 }
+            ]},
+            ios_glass: { gain: 0.4, notes: [
+                { f: 2093, t: 0,    d: 0.36, type: 'sine' },
+                { f: 2637, t: 0.05, d: 0.42, type: 'sine' }
+            ]}
+        };
+
+        const playIosTone = (presetId) => {
+            const tone = IOS_TONES[presetId];
+            if (!tone) return false;
+            const volume = Math.min(1, Math.max(0, settings.soundVolume ?? 0.15));
+            if (volume === 0) return true;
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            _currentAudioContext = audioContext;
+            const now = audioContext.currentTime;
+            let lastEnd = 0;
+            for (const note of tone.notes) {
+                const start = now + note.t;
+                const end = start + note.d;
+                lastEnd = Math.max(lastEnd, note.d + note.t);
+                const osc = audioContext.createOscillator();
+                const gainNode = audioContext.createGain();
+                osc.type = note.type || 'sine';
+                osc.frequency.setValueAtTime(note.f, start);
+                if (note.glide) {
+                    osc.frequency.exponentialRampToValueAtTime(note.f * note.glide, end);
+                }
+                gainNode.gain.setValueAtTime(0.0001, start);
+                gainNode.gain.exponentialRampToValueAtTime(Math.max(0.0002, tone.gain * volume), start + 0.012);
+                gainNode.gain.exponentialRampToValueAtTime(0.0001, end);
+                osc.connect(gainNode);
+                gainNode.connect(audioContext.destination);
+                osc.start(start);
+                osc.stop(end);
+            }
+            setTimeout(() => {
+                if (_currentAudioContext === audioContext) stopCurrentSound();
+            }, Math.ceil(lastEnd * 1000) + 120);
+            return true;
+        };
+
         const playSound = (type) => {
             if (!settings.soundEnabled) return;
             stopCurrentSound();
@@ -177,16 +275,49 @@ function deduplicateContentArray(arr, baseSystemArray = []) {
 
                 if (presetId === 'mute') return;
 
+                // iOS 风格提示音优先于自定义 URL，选了就固定播放对应音色
+                if (IOS_TONES[presetId]) {
+                    playIosTone(presetId);
+                    return;
+                }
+
                 // kakaoTalk 作为"固定预设"，选择它就播放对应音频
                 let resolvedCustomUrl = (presetId === 'kakaotalk') ? KAKAO_TALK_URL : resolvedCustomUrlBase;
 
                 // 自定义 URL：只要填了就直接播放（不区分内置/预设）
                 if (resolvedCustomUrl) {
                     const audio = new Audio(resolvedCustomUrl);
-                    audio.volume = Math.min(1, Math.max(0, settings.soundVolume || 0.15));
+                    audio.volume = Math.min(1, Math.max(0, settings.soundVolume ?? 0.15));
                     _currentAudio = audio;
                     audio.play().catch(() => {});
-                    audio.addEventListener('ended', () => { _currentAudio = null; });
+                    audio.addEventListener('ended', () => {
+                        if (_currentAudio === audio) _currentAudio = null;
+                    });
+                    return;
+                }
+
+                if (presetId === 'tone_low' && (category === 'my_send' || category === 'partner_message')) {
+                    // milk-main 的内置消息音效：发送 800 Hz，接收 600 Hz。
+                    const volume = Math.min(0.5, Math.max(0, settings.soundVolume ?? 0.15));
+                    if (volume === 0) return;
+                    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    _currentAudioContext = audioContext;
+                    const oscillator = audioContext.createOscillator();
+                    const gainNode = audioContext.createGain();
+                    const now = audioContext.currentTime;
+                    const end = now + 0.15;
+
+                    oscillator.type = 'sine';
+                    oscillator.frequency.setValueAtTime(category === 'my_send' ? 800 : 600, now);
+                    gainNode.gain.setValueAtTime(volume, now);
+                    gainNode.gain.exponentialRampToValueAtTime(0.0001, end);
+                    oscillator.connect(gainNode);
+                    gainNode.connect(audioContext.destination);
+                    oscillator.addEventListener('ended', () => {
+                        if (_currentAudioContext === audioContext) stopCurrentSound();
+                    }, { once: true });
+                    oscillator.start(now);
+                    oscillator.stop(end);
                     return;
                 }
 
@@ -275,7 +406,7 @@ function deduplicateContentArray(arr, baseSystemArray = []) {
                 osc1.stop(end);
                 osc2.stop(end);
                 audioContext.addEventListener('statechange', () => {
-                    if (audioContext.state === 'closed') _currentAudioContext = null;
+                    if (audioContext.state === 'closed' && _currentAudioContext === audioContext) _currentAudioContext = null;
                 });
             } catch (e) { console.warn("音频播放失败:", e); }
         };
@@ -294,31 +425,49 @@ function deduplicateContentArray(arr, baseSystemArray = []) {
             }, 500);
         };
 
-async function applyCustomFont(url) {
-    if (!url || !url.trim()) {
-        document.documentElement.style.removeProperty('--font-family');
-        document.documentElement.style.removeProperty('--message-font-family');
-        return;
+const DEFAULT_MESSAGE_FONT_FAMILY = "'Noto Serif SC', serif";
+const SYSTEM_MESSAGE_FONT_FAMILY = 'system-ui, -apple-system, sans-serif';
+let fontRequestVersion = 0;
+let activeCustomFont;
+
+async function applyCustomFont(url, fallback = DEFAULT_MESSAGE_FONT_FAMILY) {
+    const requestVersion = ++fontRequestVersion;
+    const source = (url || '').trim();
+    let font = null;
+    let fontStack = fallback;
+    if (source) {
+        try {
+            font = await new FontFace('UserCustomFont', `url(${source})`).load();
+        } catch (error) {
+            if (requestVersion === fontRequestVersion) {
+                console.error('字体加载失败:', error);
+                showNotification('字体加载失败，请检查链接是否有效', 'error');
+            }
+            return false;
+        }
+        if (requestVersion !== fontRequestVersion) return false;
+        fontStack = `"UserCustomFont", ${DEFAULT_MESSAGE_FONT_FAMILY}`;
     }
-    const fontName = 'UserCustomFont';
-    try {
-        const font = new FontFace(fontName, `url(${url})`);
-        await font.load();
-        document.fonts.add(font);
-        const fontStack = `"${fontName}", 'Noto Serif SC', serif`;
-        document.documentElement.style.setProperty('--font-family', fontStack);
-        document.documentElement.style.setProperty('--message-font-family', fontStack);
-        if (typeof settings !== 'undefined') settings.messageFontFamily = fontStack;
-    } catch (e) {
-        console.error('字体加载失败:', e);
-        showNotification('字体加载失败，请检查链接是否有效', 'error');
-    }
+
+    if (activeCustomFont) document.fonts.delete(activeCustomFont);
+    if (font) document.fonts.add(font);
+    activeCustomFont = font;
+
+    settings.customFontUrl = source;
+    settings.messageFontFamily = fontStack;
+    document.documentElement.style.setProperty('--font-family', fontStack);
+    document.documentElement.style.setProperty('--message-font-family', fontStack);
+    return true;
 }
 
 function applyCustomBubbleCss(cssCode) {
     const styleId = 'user-custom-bubble-style';
     let styleTag = document.getElementById(styleId);
-    if (!cssCode || !cssCode.trim()) { if (styleTag) styleTag.remove(); return; }
+    if (!cssCode || !cssCode.trim()) {
+        if (styleTag) styleTag.remove();
+        window.StickerBubble?.sync();
+        return;
+    }
     if (!styleTag) { styleTag = document.createElement('style'); styleTag.id = styleId; }
     document.head.appendChild(styleTag);
 
@@ -366,6 +515,7 @@ html body .message.message-image-bubble-none {
             }
         }
     } catch(e) {}
+    window.StickerBubble?.sync();
 }
 
 function applyGlobalThemeCss(cssCode) {
@@ -439,7 +589,7 @@ async function importAllData(file) {
             {
                 id: 'replies',
                 label: '回复 / 拍一拍 / 氛围',
-                indexedDBNeedles: ['customReplies', 'customPokes', 'customStatuses', 'customMottos', 'customIntros', 'customEmojis', 'customReplyGroups', 'customPokeGroups', 'customStatusGroups'],
+                indexedDBNeedles: ['learnedReplies', 'learnedReplyGroups', 'dreamFreeReplies', 'dreamFreeGroups', 'customPartnerMoods', 'customReplies', 'customPokes', 'customStatuses', 'customMottos', 'customIntros', 'customEmojis', 'customReplyGroups', 'customPokeGroups', 'customStatusGroups'],
                 localStorageNeedles: ['disabledReplyItems', 'pokeSym_my', 'pokeSym_partner', 'pokeSym_my_custom', 'pokeSym_partner_custom']
             },
             {

@@ -9,6 +9,7 @@
         let sessionList = [];
         let messages = [];
         let settings = {};
+        window.settings = settings;
         let partnerPersonas = []; 
         let showPartnerNameInChat = false; 
         let readNoReplyTimer = null; 
@@ -37,7 +38,7 @@
         let customEmojis = [];
         let anniversaries = [];
         let stickerLibrary = []; 
-        let myStickerLibrary = []; 
+        window.myStickerLibrary = window.myStickerLibrary || [];
         let currentAnniversaryType = 'anniversary';
         let customThemes = [];
         let themeSchemes = []; 
@@ -178,4 +179,18 @@
                 modal: document.getElementById('data-modal'),
                 closeBtn: document.getElementById('close-data')
             }
+        };
+
+        // ========== 月经记录相关变量 ==========
+        let periodRecords = [];
+        let lastPeriodReminderCheck = null;
+        let periodSettings = {
+            averageCycleLength: 28,
+            lastCalculation: null,
+        };
+
+        let periodCareMessages = {
+            approaching: [],
+            during: [],
+            delayed: []
         };

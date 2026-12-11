@@ -1,3 +1,28 @@
+// ═════════ 关键修复：统一 stickerLibrary 的引用 ═════════
+// state.js 里用 let 声明，不会挂到 window；
+// 上传代码用了 window.stickerLibrary，两者是不同变量。
+// 这段强制让两者指向同一个数组，无论上传还是渲染都用同一个。
+(function _syncStickerLibrary() {
+    if (typeof stickerLibrary === 'undefined') {
+        // 等 state.js 声明完成
+        setTimeout(_syncStickerLibrary, 30);
+        return;
+    }
+    if (!window.stickerLibrary) {
+        // 场景1：window 上还没有 → 绑定到裸名
+        window.stickerLibrary = stickerLibrary;
+    } else if (window.stickerLibrary !== stickerLibrary) {
+        // 场景2：window 已有独立数组 → 把内容合并进裸名，然后统一引用
+        if (Array.isArray(window.stickerLibrary) && window.stickerLibrary.length > 0) {
+            window.stickerLibrary.forEach(function (item) {
+                if (!stickerLibrary.includes(item)) stickerLibrary.push(item);
+            });
+        }
+        window.stickerLibrary = stickerLibrary;
+    }
+    console.log('✅ stickerLibrary 已统一，共', stickerLibrary.length, '张');
+})();
+
 if (typeof customReplyGroups === 'undefined') window.customReplyGroups = [];
 if (typeof replyGroupsEnabled === 'undefined') window.replyGroupsEnabled = false;
 if (typeof customPokeGroups === 'undefined') window.customPokeGroups = [];
@@ -14,20 +39,123 @@ function _getGroupCtx(tab) {
         if (!window.customStatusGroups) window.customStatusGroups = [];
         return { groups: window.customStatusGroups, items: customStatuses, itemLabel: '状态' };
     }
+    if (tab === 'learned') {
+        return { groups: window.learnedReplyGroups ??= [], items: window.learnedReplies ??= [], itemLabel: '字卡' };
+    }
+    if (tab === 'dreamfree') {                                       // ← 新增
+        if (!window.dreamFreeGroups) window.dreamFreeGroups = [];    // ← 新增
+        if (!window.dreamFreeReplies) window.dreamFreeReplies = [];  // ← 新增
+        return { groups: window.dreamFreeGroups, items: window.dreamFreeReplies, itemLabel: '素材' };  // ← 新增
+    }
+    if (tab === 'partner-moods') {
+        return { groups: [], items: window.customPartnerMoods ??= [], itemLabel: '情绪标签' };
+    }
     // default: custom replies
     if (!window.customReplyGroups) window.customReplyGroups = [];
     return { groups: window.customReplyGroups, items: customReplies, itemLabel: '字卡' };
+}
+function mainReplyCardKeys() {
+    return new Set(_getGroupCtx('custom').items.map(normalizeStringStrict).filter(Boolean));
+}
+
+function availableReplyCards(tab, scene = false, items = _getGroupCtx(tab).items) {
+    const disabled = _getDisabledItemsSet(tab);
+    const excluded = new Set(_getGroupCtx(tab).groups
+        .filter(group => group.disabled || (scene && group.excludeFromLetters))
+        .flatMap(group => group.items || []));
+    return items.filter(text => typeof text === 'string' && text.trim() &&
+        !disabled.has(text) && !excluded.has(text));
+}
+
+function getReplyCardPool({ scene = false, items = customReplies } = {}) {
+    return [
+        ...availableReplyCards('custom', scene, items),
+        ...availableReplyCards('learned', scene),
+        ...availableReplyCards('dreamfree', scene)
+    ];
+}
+
+function sampleReplyCards(pool, count, unique = false) {
+    let remaining = pool;
+    const picked = [];
+    while (picked.length < count && remaining.length) {
+        const text = remaining[Math.floor(Math.random() * remaining.length)];
+        picked.push(text);
+        if (unique) remaining = remaining.filter(card => card !== text);
+    }
+    return picked;
+}
+
+function drawSceneReplyCards(count, { items = customReplies, fallback = [], unique = false } = {}) {
+    const pool = getReplyCardPool({ scene: true, items });
+    return sampleReplyCards(pool.length ? pool : fallback, count, unique);
+}
+
+function addDreamReplyCard(tab, text) {
+    const card = text.trim();
+    const key = normalizeStringStrict(card);
+    const { items } = _getGroupCtx(tab);
+    if (!key || (tab === 'learned' && mainReplyCardKeys().has(key)) ||
+        items.some(item => normalizeStringStrict(item) === key)) return false;
+    // 追加条目，使正在管理的字卡索引保持有效。
+    items.push(card);
+    throttledSaveData();
+    return true;
+}
+
+function dreamReplyCandidateText(message) {
+    if (!message || message.sender !== 'user' || message.type !== 'normal' ||
+        message.image || message.isSticker || message.chatBlockTipId || message.learnedReply) return '';
+    const text = typeof message.text === 'string' ? message.text.trim() : '';
+    const length = Array.from(text).length;
+    if (length < 2 || length > 36 || !/\p{L}/u.test(text) ||
+        /[\r\n<>|@]|^\s*\/|(?:https?:|www\.)|(?:\d[\s-]*){6,}|密码|口令|验证码|身份证|银行卡|手机号|家庭住址/u.test(text)) return '';
+    return text;
+}
+
+function scheduleDreamReplyCollection(message, getHistory, onComplete, { test = false } = {}) {
+    if (settings.collectDreamReplies === false) return false;
+    if (!test && (!dreamReplyCandidateText(message) || Math.random() >= .08)) return false;
+
+    const delay = test ? 5000 : 5000 + Math.floor(Math.random() * 115001);
+    setTimeout(() => {
+        const history = getHistory();
+        if (settings.collectDreamReplies === false || !history) {
+            onComplete(null);
+            return;
+        }
+
+        const excluded = mainReplyCardKeys();
+        for (const text of _getGroupCtx('learned').items) excluded.add(normalizeStringStrict(text));
+        const candidates = [];
+        let checked = 0;
+        for (let i = history.length - 1; i >= 0 && checked < 6; i--) {
+            const entry = history[i];
+            if (entry.sender !== 'user') continue;
+            checked++;
+            const text = dreamReplyCandidateText(entry);
+            if (text && !excluded.has(normalizeStringStrict(text))) candidates.push({ entry, text });
+        }
+
+        const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+        if (!chosen || !addDreamReplyCard('learned', chosen.text)) {
+            onComplete(null);
+            return;
+        }
+        chosen.entry.learnedReply = true;
+        onComplete(chosen.entry);
+    }, delay);
+    return true;
 }
 
 // 判断当前 tab 是否支持分组
 function _tabHasGroups(tab) {
     tab = tab || currentSubTab;
-    return tab === 'custom' || tab === 'pokes' || tab === 'statuses';
+    return tab === 'custom' || tab === 'learned' || tab === 'dreamfree' || tab === 'pokes' || tab === 'statuses';
 }
 
 let _batchSelectedIndices = new Set();
 let _batchModeActive = false;
-let _batchModeTarget = 'custom'; // 'custom' or 'stickers' (depends on currentSubTab when batch mode enabled)
 let _searchVisible = false;
 let _searchQuery = '';
 let _searchDebounceTimer = null;
@@ -126,6 +254,29 @@ const ICONS = {
     (document.head || document.documentElement).appendChild(s);
 })();
 
+function _builtInPartnerMoods() {
+    return window.WydMeal?.builtInMoodLabels?.() || [];
+}
+
+function _renderPartnerMoodCards(list, toolbar) {
+    const ctx = _getGroupCtx();
+    const query = _searchQuery.trim().toLowerCase();
+    const rows = _getVisibleBatchIndices(ctx).map(idx => ({ text: ctx.items[idx], idx }));
+    for (const text of _builtInPartnerMoods()) {
+        if (!query || text.toLowerCase().includes(query)) rows.push({ text, idx: null });
+    }
+    if (_batchModeActive) {
+        _syncVisibleBatchSelectAll(toolbar?.querySelector('#batch-select-all-btn'), ctx);
+    }
+    if (rows.length === 0) {
+        const empty = document.createElement('div');
+        empty.innerHTML = renderEmptyState(query ? `未找到 "${escapeHtmlText(query)}"` : '列表空空如也');
+        list.appendChild(empty.firstElementChild || empty);
+        return;
+    }
+    _renderCardList(list, rows, null);
+}
+
 function _renderListContentOnly() {
     const list = document.getElementById('custom-replies-list');
     if (!list) return;
@@ -134,13 +285,26 @@ function _renderListContentOnly() {
     Array.from(list.children).forEach(child => {
         if (child !== toolbar) child.remove();
     });
+    if (currentMajorTab === 'reply' && currentSubTab === 'my-stickers') {
+        _renderMyStickerTab(list);
+        return;
+    }
 
+    if (currentSubTab === 'partner-moods') {
+        _renderPartnerMoodCards(list, document.getElementById('batch-ops-toolbar'));
+        return;
+    }
     let itemsToRender = [];
     let renderType = 'text';
 
     if (currentMajorTab === 'reply') {
         if (currentSubTab === 'custom') {
             itemsToRender = customReplies;
+        } else if (currentSubTab === 'dreamfree' || currentSubTab === 'learned') {
+            itemsToRender = _getGroupCtx().items;
+        } else if (currentSubTab === 'voice') {
+            itemsToRender = (typeof settings !== 'undefined' && settings.voiceLibrary) || [];
+            renderType = 'voice';
         } else if (currentSubTab === 'emojis') {
             itemsToRender = CONSTANTS.REPLY_EMOJIS;
             renderType = 'emoji';
@@ -157,22 +321,26 @@ function _renderListContentOnly() {
 
     if (renderType === 'emoji') { _renderEmojiTab(list, itemsToRender); return; }
     if (renderType === 'image') { _renderStickerTab(list, itemsToRender); return; }
+    if (renderType === 'voice') { _renderVoiceTab(list, itemsToRender); return; }
 
     const q = _searchQuery.toLowerCase().trim();
     const filtered = q ? itemsToRender.filter(item => item.toLowerCase().includes(q)) : itemsToRender;
+    if (_batchModeActive && _usesVisibleBatchSelection()) {
+        _syncVisibleBatchSelectAll(document.getElementById('batch-select-all-btn'), _getGroupCtx());
+    }
 
     if (filtered.length === 0) {
         const empty = document.createElement('div');
-        empty.innerHTML = renderEmptyState(q ? `未找到 "${q}"` : '列表空空如也');
+        empty.innerHTML = renderEmptyState(q ? `未找到 "${escapeHtmlText(q)}"` : '列表空空如也');
         list.appendChild(empty.firstElementChild || empty);
         return;
     }
 
-    if (currentMajorTab === 'reply' && currentSubTab === 'custom') {
-        _renderCardViewWithGroups(list, filtered);
-    } else {
-        _renderAtmosphereList(list, filtered);
-    }
+       if (_tabHasGroups()) {
+           _renderCardViewWithGroups(list, filtered);
+       } else {
+           _renderAtmosphereList(list, filtered);
+       }
 }
 
 let _rlRafId = null;
@@ -185,12 +353,58 @@ function renderReplyLibraryRaf() {
     });
 }
 
+function setReplyLibraryPanel(major) {
+    currentMajorTab = major;
+    const library = Boolean(LIBRARY_CONFIG[major]);
+    const period = library && currentSubTab === 'period';
+    const visibility = {
+        'custom-replies-list': library,
+        'cr-sub-tabs': library,
+        'batch-ops-toolbar': library && !period,
+        'add-custom-reply': library && !period,
+        'announcement-panel': major === 'announcement',
+        'imagepool-panel': major === 'imagepool'
+    };
+    for (const [id, visible] of Object.entries(visibility)) {
+        const element = document.getElementById(id);
+        if (element) {
+            element.hidden = !visible;
+            element.style.display = '';
+        }
+    }
+    document.querySelectorAll('#custom-replies-modal .sidebar-btn').forEach(button => {
+        button.classList.toggle('active', button.dataset.major === major);
+    });
+}
+
+function selectReplyLibraryTab(major, sub = LIBRARY_CONFIG[major]?.tabs[0].id) {
+    if (major === 'announcement') return window.switchToAnnouncementPanel();
+    if (major === 'imagepool') return window.switchToImagePoolPanel();
+    currentMajorTab = major;
+    currentSubTab = sub;
+    _batchModeActive = false;
+    _batchSelectedIndices.clear();
+    _activeGroupFilter = null;
+    _searchVisible = false;
+    _searchQuery = '';
+    renderReplyLibrary();
+    document.getElementById('custom-replies-list').scrollTop = 0;
+}
+
 function renderReplyLibrary() {
-    if (currentMajorTab === 'announcement') return;
+    if (currentMajorTab === 'announcement' || currentMajorTab === 'imagepool') return;
     const list = document.getElementById('custom-replies-list');
     const titleEl = document.getElementById('cr-modal-title');
     if (!list) return;
-
+    
+    // ★ 防御：如果状态变量丢失，给默认值
+    if (!currentMajorTab || !LIBRARY_CONFIG[currentMajorTab]) currentMajorTab = 'reply';
+    var _cc = LIBRARY_CONFIG[currentMajorTab];
+    if (!currentSubTab || !_cc.tabs.some(t => t.id === currentSubTab)) {
+        currentSubTab = _cc.tabs[0].id;
+    }
+    setReplyLibraryPanel(currentMajorTab);
+    
     const currentConfig = LIBRARY_CONFIG[currentMajorTab];
     if (titleEl) titleEl.textContent = currentConfig.title;
 
@@ -204,13 +418,7 @@ function renderReplyLibrary() {
         `).join('');
         subTabsContainer.querySelectorAll('.reply-tab-btn').forEach(btn => {
             btn.addEventListener('click', () => {
-                currentSubTab = btn.dataset.id;
-                _batchModeActive = false;
-                _batchSelectedIndices.clear();
-                _activeGroupFilter = null;
-                _searchVisible = false;
-                _searchQuery = '';
-                renderReplyLibrary();
+                selectReplyLibraryTab(currentMajorTab, btn.dataset.id);
             });
         });
     }
@@ -221,36 +429,56 @@ function renderReplyLibrary() {
     const activeTabConfig = currentConfig.tabs.find(t => t.id === currentSubTab);
     if (activeTabConfig) list.classList.add(activeTabConfig.mode + '-mode');
 
+    if (currentMajorTab === 'reply' && currentSubTab === 'period') {
+        window._renderPeriodCareTab?.(list);
+        return;
+    }
+    if (currentMajorTab === 'reply' && currentSubTab === 'my-stickers') {
+        _renderModernToolbar();
+        _renderMyStickerTab(list);
+        return;
+    }
     _renderModernToolbar();
 
+    if (currentSubTab === 'partner-moods') {
+        _renderPartnerMoodCards(list, document.getElementById('batch-ops-toolbar'));
+        return;
+    }
     let itemsToRender = [];
     let renderType = 'text';
 
-    if (currentMajorTab === 'reply') {
-        if (currentSubTab === 'custom') {
-            itemsToRender = customReplies;
-        } else if (currentSubTab === 'emojis') {
-            itemsToRender = CONSTANTS.REPLY_EMOJIS;
-            renderType = 'emoji';
-        } else if (currentSubTab === 'stickers') {
-            itemsToRender = stickerLibrary;
-            renderType = 'image';
-        }
-    } else if (currentMajorTab === 'atmosphere') {
-        if (currentSubTab === 'pokes') itemsToRender = customPokes;
-        else if (currentSubTab === 'statuses') itemsToRender = customStatuses;
-        else if (currentSubTab === 'mottos') itemsToRender = customMottos;
-        else if (currentSubTab === 'intros') itemsToRender = customIntros;
-    }
+       if (currentMajorTab === 'reply') {
+           if (currentSubTab === 'custom') {
+               itemsToRender = customReplies;
+           } else if (currentSubTab === 'dreamfree' || currentSubTab === 'learned') {
+               itemsToRender = _getGroupCtx().items;
+           } else if (currentSubTab === 'voice') {
+               itemsToRender = (typeof settings !== 'undefined' && settings.voiceLibrary) || [];
+               renderType = 'voice';
+           } else if (currentSubTab === 'emojis') {
+               itemsToRender = CONSTANTS.REPLY_EMOJIS;
+               renderType = 'emoji';
+           } else if (currentSubTab === 'stickers') {
+               itemsToRender = stickerLibrary;
+               renderType = 'image';
+           }
+       } else if (currentMajorTab === 'atmosphere') {   // ← 只有一个 }
+           if (currentSubTab === 'pokes') itemsToRender = customPokes;
+           else if (currentSubTab === 'statuses') itemsToRender = customStatuses;
+           else if (currentSubTab === 'mottos') itemsToRender = customMottos;
+           else if (currentSubTab === 'intros') itemsToRender = customIntros;
+       }
 
     if (renderType === 'emoji') { _renderEmojiTab(list, itemsToRender); return; }
     if (renderType === 'image') { _renderStickerTab(list, itemsToRender); return; }
+    if (renderType === 'voice') { _renderVoiceTab(list, itemsToRender); return; }
 
     const q = _searchQuery.toLowerCase().trim();
     let filtered = q ? itemsToRender.filter(item => item.toLowerCase().includes(q)) : itemsToRender;
 
     if (filtered.length === 0) {
-        list.innerHTML = renderEmptyState(q ? `未找到"${q}"` : '列表空空如也');
+        const isDreamFree = currentMajorTab === 'reply' && currentSubTab === 'dreamfree';
+        list.innerHTML = renderEmptyState(q ? `未找到"${escapeHtmlText(q)}"` : isDreamFree ? '暂无已保存的素材' : '列表空空如也');
         return;
     }
 
@@ -261,12 +489,40 @@ function renderReplyLibrary() {
     }
 }
 
+function _usesVisibleBatchSelection() {
+    return currentSubTab === 'partner-moods' || (currentMajorTab === 'atmosphere' && _tabHasGroups());
+}
+
+function _getVisibleBatchIndices(ctx) {
+    const query = _searchQuery.trim().toLowerCase();
+    const ungrouped = _activeGroupFilter === 'ungrouped';
+    const group = ctx.groups.find(item => item.id === _activeGroupFilter);
+    const grouped = new Set(ungrouped ? ctx.groups.flatMap(item => item.items || []) : group?.items || []);
+    const indices = [];
+    ctx.items.forEach((text, index) => {
+        if (_activeGroupFilter !== null && grouped.has(text) === ungrouped) return;
+        if (!query || text.toLowerCase().includes(query)) indices.push(index);
+    });
+    return indices;
+}
+
+function _syncVisibleBatchSelectAll(button, ctx) {
+    if (!button) return;
+    const visible = _getVisibleBatchIndices(ctx);
+    const allSelected = visible.length > 0 && visible.every(index => _batchSelectedIndices.has(index));
+    button.disabled = !visible.length;
+    button.querySelector('.batch-select-all-label').textContent =
+        allSelected ? '取消全选' : `全选 (${visible.length})`;
+}
+
 function _renderModernToolbar() {
     let toolbar = document.getElementById('batch-ops-toolbar');
-    const isMainCustom = currentMajorTab === 'reply' && currentSubTab === 'custom';
     const isStickersTab = currentMajorTab === 'reply' && currentSubTab === 'stickers';
+    const isMyStickersTab = currentMajorTab === 'reply' && currentSubTab === 'my-stickers';
     const hasGroupSupport = _tabHasGroups();
-    const canBatch = isMainCustom || isStickersTab;
+    const useVisibleSelection = _usesVisibleBatchSelection();
+    const isMood = currentSubTab === 'partner-moods';
+    const canBatch = hasGroupSupport || isStickersTab || isMyStickersTab || isMood;
 
     if (!toolbar) {
         toolbar = document.createElement('div');
@@ -278,13 +534,15 @@ function _renderModernToolbar() {
 
     const disabledSet = _getDisabledItemsSet();
     const ctx = _getGroupCtx();
-    const totalItems = isMainCustom ? customReplies.length : (isStickersTab ? stickerLibrary.length : 0);
+    const batchItems = isMyStickersTab ? window.myStickerLibrary || [] : isStickersTab ? stickerLibrary : ctx.items;
+    const totalItems = batchItems.length;
     const selectedCount = _batchSelectedIndices.size;
-
-    const addBtnLabel = (() => {
-        if (!isMainCustom) return '新增';
-        return '新增字卡';
-    })();
+    const batchLabel = _batchModeActive ? '退出批量' : (isStickersTab ? '批量分配' : '批量管理');
+    const batchButton = canBatch ? `
+        <button type="button" class="toolbar-icon-btn ${_batchModeActive ? 'active' : ''}" id="tb-batch-btn"
+                title="${batchLabel}" aria-label="${batchLabel}" aria-pressed="${_batchModeActive}">
+            <span aria-hidden="true">${ICONS.batch}</span>
+        </button>` : '';
 
     let groupFilterHtml = '';
     if (hasGroupSupport && ctx.groups && ctx.groups.length > 0) {
@@ -334,19 +592,21 @@ function _renderModernToolbar() {
                     display:flex;align-items:center;gap:5px;
                 ">
                     ${ICONS.check}
-                    ${selectedCount === totalItems ? '取消全选' : `全选 (${totalItems})`}
+                    <span class="batch-select-all-label">${totalItems > 0 && selectedCount === totalItems ? '取消全选' : `全选 (${totalItems})`}</span>
                 </button>
                 <span style="font-size:12px;color:var(--text-secondary);flex:1;min-width:60px;">
-                    ${selectedCount > 0 ? `已选 <strong style="color:var(--text-primary);">${selectedCount}</strong> 条` : '点击字卡以选择'}
+                    ${selectedCount > 0 ? `已选 <strong style="color:var(--text-primary);">${selectedCount}</strong> 条` : (isMyStickersTab ? '点选要管理的表情' : isStickersTab ? '点选要分配的表情' : `点击${ctx.itemLabel}以选择`)}
                 </span>
                 ${showGroupBtn ? `
                     <button id="batch-group-btn" class="batch-act-pill ${selectedCount === 0 ? 'batch-act-disabled' : ''}" data-tip="分配分组">
                         ${ICONS.tag} 分组
                     </button>
                 ` : ''}
-                <button id="batch-disable-btn" class="batch-act-pill ${selectedCount === 0 ? 'batch-act-disabled' : ''}" data-tip="屏蔽/启用">
-                    ${ICONS.eyeOff} 屏蔽
-                </button>
+                ${isMood || isMyStickersTab ? '' : `
+                    <button id="batch-disable-btn" class="batch-act-pill ${selectedCount === 0 ? 'batch-act-disabled' : ''}" data-tip="屏蔽/启用">
+                        ${ICONS.eyeOff} 屏蔽
+                    </button>
+                `}
                 <button id="batch-delete-btn" class="batch-act-pill batch-act-danger ${selectedCount === 0 ? 'batch-act-disabled' : ''}" data-tip="删除">
                     ${ICONS.trash} 删除
                 </button>
@@ -400,6 +660,7 @@ function _renderModernToolbar() {
         </style>
 
         <div style="display:flex;align-items:center;gap:8px;padding:10px 15px;border-bottom:1px solid var(--border-color);">
+            ${isMyStickersTab ? '' : `
             <button class="toolbar-icon-btn ${_searchVisible ? 'active' : ''}" id="tb-search-btn" title="搜索">
                 ${ICONS.search}
             </button>
@@ -407,26 +668,25 @@ function _renderModernToolbar() {
             <button class="toolbar-icon-btn" id="tb-groups-btn" title="分组管理">
                 ${ICONS.folder}
             </button>` : ''}
+            ${isMood ? '' : `
             <button class="toolbar-icon-btn" id="tb-dedup-btn" title="一键去重">
                 ${ICONS.dedup}
-            </button>
+            </button>`}`}
             <div style="flex:1;"></div>
-            ${canBatch ? `
-            <button class="toolbar-icon-btn ${_batchModeActive ? 'active' : ''}" id="tb-batch-btn" title="${_batchModeActive ? '退出批量' : '批量管理'}">
-                ${ICONS.batch}
-            </button>` : ''}
+            ${batchButton}
+            ${isMyStickersTab ? '' : `
             <button class="toolbar-icon-btn" id="tb-import-btn" title="导入">
                 ${ICONS.import}
             </button>
             <button class="toolbar-icon-btn" id="tb-export-btn" title="导出">
                 ${ICONS.export}
-            </button>
+            </button>`}
         </div>
 
         ${_searchVisible ? `
         <div class="search-input-line">
             <div style="color:var(--text-secondary);">${ICONS.search}</div>
-            <input type="text" id="rl-search-input" value="${_searchQuery}" placeholder="搜索内容…" autocomplete="off">
+            <input type="text" id="rl-search-input" value="${escapeHtmlText(_searchQuery)}" placeholder="搜索内容…" autocomplete="off">
             <button class="toolbar-icon-btn" id="tb-search-clear" title="清除" style="width:28px;height:28px;">
                 ${ICONS.close}
             </button>
@@ -437,12 +697,12 @@ function _renderModernToolbar() {
         ${batchActionsHtml}
     `;
 
-    toolbar.querySelector('#tb-search-btn').onclick = () => {
+    toolbar.querySelector('#tb-search-btn')?.addEventListener('click', () => {
         _searchVisible = !_searchVisible;
         if (!_searchVisible) _searchQuery = '';
         renderReplyLibrary();
         if (_searchVisible) setTimeout(() => document.getElementById('rl-search-input')?.focus(), 50);
-    };
+    });
     if (_searchVisible) {
         const si = toolbar.querySelector('#rl-search-input');
         if (si) {
@@ -476,12 +736,22 @@ function _renderModernToolbar() {
         tbBatch.onclick = () => {
             if (!canBatch) return;
             _batchModeActive = !_batchModeActive;
-            _batchModeTarget = isStickersTab ? 'stickers' : 'custom';
             _batchSelectedIndices.clear();
             renderReplyLibrary();
         };
     }
 
+    if (isStickersTab && window.StickerAssets) {
+        toolbar.prepend(window.StickerAssets.summary());
+        if (_batchModeActive) {
+            const sources = [..._batchSelectedIndices].map(index => stickerLibrary[index]).filter(Boolean);
+            const assign = window.StickerAssets.scopeButton(sources, '分配所选（' + sources.length + '）', { replaceForRoles: true });
+            assign.className = 'batch-act-pill';
+            assign.disabled = !sources.length;
+            assign.classList.toggle('batch-act-disabled', assign.disabled);
+            toolbar.querySelector('#batch-action-bar').append(assign);
+        }
+    }
     toolbar.querySelector('#tb-dedup-btn')?.addEventListener('click', _runDedup);
     toolbar.querySelector('#tb-import-btn')?.addEventListener('click', () => document.getElementById('import-replies-input')?.click());
     toolbar.querySelector('#tb-export-btn')?.addEventListener('click', _showExportUI);
@@ -495,16 +765,25 @@ function _renderModernToolbar() {
     });
 
     if (_batchModeActive) {
-        toolbar.querySelector('#batch-select-all-btn')?.addEventListener('click', () => {
-            if (_batchSelectedIndices.size === totalItems) _batchSelectedIndices.clear();
-            else {
-                const pool = isMainCustom ? customReplies : stickerLibrary;
-                pool.forEach((_, i) => _batchSelectedIndices.add(i));
+        const selectAll = toolbar.querySelector('#batch-select-all-btn');
+        if (useVisibleSelection) _syncVisibleBatchSelectAll(selectAll, ctx);
+        selectAll?.addEventListener('click', () => {
+            if (useVisibleSelection) {
+                const visible = _getVisibleBatchIndices(ctx);
+                const allSelected = visible.every(index => _batchSelectedIndices.has(index));
+                visible.forEach(index => {
+                    if (allSelected) _batchSelectedIndices.delete(index);
+                    else _batchSelectedIndices.add(index);
+                });
+            } else if (_batchSelectedIndices.size === totalItems) {
+                _batchSelectedIndices.clear();
+            } else {
+                batchItems.forEach((_, index) => _batchSelectedIndices.add(index));
             }
             renderReplyLibrary();
         });
         toolbar.querySelector('#batch-group-btn')?.addEventListener('click', () => {
-            if (!isMainCustom) return;
+            if (!hasGroupSupport) return;
             if (_batchSelectedIndices.size === 0) return;
             _showBatchGroupPicker();
         });
@@ -513,11 +792,27 @@ function _renderModernToolbar() {
             if (isStickersTab) _batchToggleDisableStickers();
             else _batchToggleDisable();
         });
-        toolbar.querySelector('#batch-delete-btn')?.addEventListener('click', () => {
+        toolbar.querySelector('#batch-delete-btn')?.addEventListener('click', async event => {
             if (_batchSelectedIndices.size === 0) return;
             if (!confirm(`确定删除选中的 ${_batchSelectedIndices.size} 条？`)) return;
             const indices = [..._batchSelectedIndices].sort((a, b) => b - a);
-            if (isStickersTab) {
+            if (isMyStickersTab) {
+                const button = event.currentTarget;
+                button.disabled = true;
+                try {
+                    const removed = await window.StickerAssets.removeMineMany(indices.map(index => batchItems[index]).filter(Boolean));
+                    if (typeof renderComboMenu === 'function') renderComboMenu();
+                    if (currentMajorTab === 'reply' && currentSubTab === 'my-stickers') {
+                        _batchSelectedIndices.clear();
+                        renderReplyLibrary();
+                    }
+                    showNotification(`已删除 ${removed} 个表情包`, 'success');
+                } catch (error) {
+                    console.error('批量删除我的表情包失败:', error);
+                    showNotification('删除失败，请重试', 'error');
+                    button.disabled = false;
+                }
+            } else if (isStickersTab) {
                 const deleted = indices.map(i => stickerLibrary[i]).filter(Boolean);
                 indices.forEach(i => stickerLibrary.splice(i, 1));
                 // 同步清理已删除条目的“屏蔽集合”
@@ -529,13 +824,17 @@ function _renderModernToolbar() {
                 renderReplyLibrary();
                 showNotification(`已删除 ${indices.length} 个贴纸`, 'success');
             } else {
-                const deletedTexts = indices.map(i => customReplies[i]);
-                indices.forEach(i => customReplies.splice(i, 1));
-                if (customReplyGroups) {
-                    customReplyGroups.forEach(g => {
-                        if (g.items) g.items = g.items.filter(t => !deletedTexts.includes(t));
-                    });
+                const deletedTexts = new Set(indices.map(i => batchItems[i]));
+                indices.forEach(i => batchItems.splice(i, 1));
+                const remaining = new Set(batchItems);
+                if (currentSubTab === 'learned' || currentSubTab === 'dreamfree') {
+                    const disabled = _getDisabledItemsSet();
+                    for (const text of deletedTexts) if (!remaining.has(text)) disabled.delete(text);
+                    _saveDisabledItemsSet(disabled);
                 }
+                ctx.groups.forEach(group => {
+                    if (group.items) group.items = group.items.filter(text => !deletedTexts.has(text) || remaining.has(text));
+                });
                 _batchSelectedIndices.clear();
                 throttledSaveData();
                 renderReplyLibrary();
@@ -553,10 +852,11 @@ function _renderCardViewWithGroups(list, items) {
     // 预建索引 Map，避免 indexOf 的 O(n²) 查找
     const replyIndexMap = new Map();
     sourceItems.forEach((r, i) => { if (!replyIndexMap.has(r)) replyIndexMap.set(r, i); });
-    const itemsWithIdx = items.map(text => ({
-        text,
-        idx: replyIndexMap.has(text) ? replyIndexMap.get(text) : -1
-    }));
+    const useVisibleSelection = _usesVisibleBatchSelection();
+    const visibleTexts = new Set(items);
+    const itemsWithIdx = useVisibleSelection
+        ? sourceItems.map((text, idx) => ({ text, idx })).filter(row => visibleTexts.has(row.text))
+        : items.map(text => ({ text, idx: replyIndexMap.get(text) ?? -1 }));
 
     if (_activeGroupFilter === null) {
         if (!groups || groups.length === 0) {
@@ -566,9 +866,11 @@ function _renderCardViewWithGroups(list, items) {
 
         const inGroup = new Set();
         groups.forEach(g => {
-            const groupItems = (g.items || [])
-                .map(t => ({ text: t, idx: sourceItems.indexOf(t) }))
-                .filter(x => x.idx >= 0 && items.includes(x.text));
+            const groupItems = useVisibleSelection
+                ? itemsWithIdx.filter(row => (g.items || []).includes(row.text))
+                : (g.items || [])
+                    .map(t => ({ text: t, idx: sourceItems.indexOf(t) }))
+                    .filter(x => x.idx >= 0 && visibleTexts.has(x.text));
             groupItems.forEach(x => inGroup.add(x.idx));
             _renderGroupBlock(list, g, groupItems, disabledSet);
         });
@@ -578,12 +880,8 @@ function _renderCardViewWithGroups(list, items) {
             _renderGroupBlock(list, { id: '__ungrouped', name: '未分组', color: '#868E96', disabled: false }, ungrouped, disabledSet, true);
         }
     } else if (_activeGroupFilter === 'ungrouped') {
-        const inGroup = new Set();
-        if (groups) groups.forEach(g => (g.items || []).forEach(t => {
-            const i = sourceItems.indexOf(t);
-            if (i >= 0) inGroup.add(i);
-        }));
-        const ungrouped = itemsWithIdx.filter(x => !inGroup.has(x.idx));
+        const groupedTexts = new Set(groups.flatMap(group => group.items || []));
+        const ungrouped = itemsWithIdx.filter(row => !groupedTexts.has(row.text));
         if (ungrouped.length === 0) {
             list.innerHTML = renderEmptyState('所有内容均已分组');
         } else {
@@ -738,10 +1036,21 @@ function _createCard(item, index, disabledSet) {
         </span>`;
     })();
 
+    const isMood = currentSubTab === 'partner-moods';
     const itemParts = item.split('|');
-    const displayText = itemParts.length > 1
-        ? `<span style="font-size:13px;">${itemParts[0]}</span><span style="font-size:11px;opacity:0.6;display:block;margin-top:1px;">${itemParts[1]}</span>`
-        : `<span style="font-size:13px;">${item}</span>`;
+    const displayText = isMood
+        ? `<span style="font-size:13px;">${escapeHtmlText(item)}</span>`
+        : itemParts.length > 1
+        ? `<span style="font-size:13px;">${escapeHtmlText(itemParts[0])}</span><span style="font-size:11px;opacity:0.6;display:block;margin-top:1px;">${escapeHtmlText(itemParts[1])}</span>`
+        : `<span style="font-size:13px;">${escapeHtmlText(item)}</span>`;
+
+    if (isMood && index === null) {
+        div.innerHTML = `
+            <div style="flex:1;min-width:0;">${displayText}</div>
+            <span style="font-size:11px;color:var(--text-secondary);white-space:nowrap;">系统内置</span>
+        `;
+        return div;
+    }
 
     if (_batchModeActive) {
         div.style.cssText = 'cursor:pointer;';
@@ -772,12 +1081,13 @@ function _createCard(item, index, disabledSet) {
             ${groupBadge}
         </div>
         <div class="rl-card-actions">
+            ${isMood ? '' : `
             <button class="rl-act-btn ${isDisabled ? 'active' : ''}" data-action="disable" title="${isDisabled ? '启用' : '屏蔽'}">
                 ${isDisabled ? ICONS.eye : ICONS.eyeOff}
             </button>
             <button class="rl-act-btn" data-action="tag" title="分组">
                 ${ICONS.tag}
-            </button>
+            </button>`}
             <button class="rl-act-btn" data-action="edit" title="编辑">
                 ${ICONS.edit}
             </button>
@@ -789,8 +1099,10 @@ function _createCard(item, index, disabledSet) {
 
     div.querySelector('[data-action="delete"]').onclick = (e) => { e.stopPropagation(); deleteItem(index); };
     div.querySelector('[data-action="edit"]').onclick = (e) => { e.stopPropagation(); editItem(index, item); };
-    div.querySelector('[data-action="disable"]').onclick = (e) => { e.stopPropagation(); _toggleItemDisable(item); };
-    div.querySelector('[data-action="tag"]').onclick = (e) => { e.stopPropagation(); _showSingleItemGroupPicker(item, _getGroupCtx()); };
+    if (!isMood) {
+        div.querySelector('[data-action="disable"]').onclick = (e) => { e.stopPropagation(); _toggleItemDisable(item); };
+        div.querySelector('[data-action="tag"]').onclick = (e) => { e.stopPropagation(); _showSingleItemGroupPicker(item, _getGroupCtx()); };
+    }
 
     return div;
 }
@@ -823,6 +1135,15 @@ function _renderAtmosphereList(list, items) {
     list.appendChild(frag);
 }
 
+function saveEmojiLibraryChange(message) {
+    return saveCustomEmojis({ intentional: true }).then(() => {
+        if (message) showNotification(message, 'success');
+    }).catch(error => {
+        console.error('保存自定义 Emoji 失败:', error);
+        showNotification('Emoji 保存失败，请重试', 'error');
+    });
+}
+
 function _renderEmojiTab(list, itemsToRender) {
     if (itemsToRender.length === 0 && customEmojis.length === 0) {
         list.innerHTML = renderEmptyState('暂无 Emoji'); return;
@@ -848,7 +1169,7 @@ function _renderEmojiTab(list, itemsToRender) {
             div.querySelector('.emoji-custom-del').addEventListener('click', e => {
                 e.stopPropagation();
                 customEmojis.splice(idx, 1);
-                throttledSaveData();
+                saveEmojiLibraryChange('已删除 Emoji');
                 renderReplyLibrary();
             });
             list.appendChild(div);
@@ -856,8 +1177,286 @@ function _renderEmojiTab(list, itemsToRender) {
     }
 }
 
+function _addStickerOrderButton(list, target, stickers) {
+    if (stickers.length < 2) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'modal-btn modal-btn-secondary';
+    button.style.cssText = 'grid-column:1/-1;justify-self:start;margin:0 0 4px;';
+    button.textContent = '排序表情包';
+    button.onclick = () => _openStickerOrder(target, stickers);
+    list.append(button);
+}
+
+function _moveStickerSelection(draft, selected, target) {
+    if (!selected.size || selected.has(target) || target < 0 || target > draft.length) return -1;
+    const group = draft.filter((_, index) => selected.has(index));
+    const remaining = draft.filter((_, index) => !selected.has(index));
+    const insertion = target - [...selected].filter(index => index < target).length;
+    remaining.splice(insertion, 0, ...group);
+    draft.splice(0, draft.length, ...remaining);
+    return insertion;
+}
+
+function _openStickerOrder(target, stickers) {
+    const draft = [...stickers];
+    const dialog = document.createElement('dialog');
+    dialog.className = 'xv-asset-dialog';
+    dialog.setAttribute('aria-labelledby', 'rl-sticker-order-title');
+    dialog.style.cssText = 'width:min(92vw,420px);max-height:85dvh;box-sizing:border-box;border:1px solid var(--border-color);border-radius:18px;background:var(--secondary-bg);color:var(--text-primary);padding:16px;';
+    dialog.innerHTML = `
+        <style>
+            .rl-sticker-order-header, .rl-sticker-order-actions:not([hidden]) { display:flex;align-items:center;gap:8px; }
+            .rl-sticker-order-header { justify-content:space-between; }
+            .rl-sticker-order-actions { margin:0 0 8px;flex-wrap:wrap; }
+            .rl-sticker-order-mode[aria-pressed=true] { background:var(--accent-color);color:#fff; }
+            #rl-sticker-order-title:focus { outline:none !important; }
+            .rl-sticker-order-mode:focus-visible {
+                outline:none !important;text-decoration:underline;text-underline-offset:.18em;
+            }
+            .rl-sticker-order-grid { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;overflow:auto;max-height:58dvh;padding:3px; }
+            .rl-sticker-order-tile { display:grid;place-items:center;aspect-ratio:1;min-width:0;border:1px solid var(--border-color);border-radius:9px;background:var(--primary-bg);padding:4px;position:relative;touch-action:pan-y;cursor:pointer; }
+            .rl-sticker-order-tile[aria-pressed=true] { outline:2px solid var(--accent-color);outline-offset:1px; }
+            .rl-sticker-order-grid[data-multiple=true] .rl-sticker-order-grip { display:none; }
+            .rl-sticker-order-grid[data-multiple=true] .rl-sticker-order-tile[aria-pressed=true]::after { content:'✓';position:absolute;top:3px;right:3px;width:22px;height:22px;display:grid;place-items:center;border-radius:50%;background:var(--accent-color);color:#fff; }
+            .rl-sticker-order-grip { position:absolute;top:2px;right:2px;display:grid;place-items:center;width:28px;height:28px;border-radius:6px;background:var(--secondary-bg);color:var(--text-primary);touch-action:none;cursor:grab; }
+            .rl-sticker-order-tile img { max-width:100%;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;pointer-events:none; }
+        </style>
+        <div class="rl-sticker-order-header">
+            <h2 id="rl-sticker-order-title" tabindex="-1" autofocus style="margin:0;font-size:16px;">${target === 'mine' ? '排序我的表情包' : '排序对方的表情包'}</h2>
+            <button type="button" class="modal-btn modal-btn-secondary rl-sticker-order-mode" aria-pressed="false">多选</button>
+        </div>
+        <p class="rl-sticker-order-help" style="font-size:12px;color:var(--text-secondary);" aria-live="polite"></p>
+        <div class="rl-sticker-order-actions" hidden>
+            <button type="button" class="modal-btn modal-btn-secondary rl-sticker-order-target">选择目标</button>
+            <button type="button" class="modal-btn modal-btn-secondary rl-sticker-order-end" hidden>移到末尾</button>
+        </div>
+        <div class="rl-sticker-order-grid"></div>
+        <div class="modal-buttons">
+            <button type="button" class="modal-btn modal-btn-secondary">取消</button>
+            <button type="button" class="modal-btn modal-btn-primary">保存顺序</button>
+        </div>`;
+    const grid = dialog.querySelector('.rl-sticker-order-grid');
+    const mode = dialog.querySelector('.rl-sticker-order-mode');
+    const help = dialog.querySelector('.rl-sticker-order-help');
+    const actions = dialog.querySelector('.rl-sticker-order-actions');
+    const targetButton = dialog.querySelector('.rl-sticker-order-target');
+    const endButton = dialog.querySelector('.rl-sticker-order-end');
+    const [cancel, save] = dialog.querySelectorAll('.modal-buttons button');
+    let selected = -1;
+    let multiple = false;
+    let placing = false;
+    const checked = new Set();
+    let drag;
+
+    function syncSelection() {
+        mode.setAttribute('aria-pressed', String(multiple));
+        grid.dataset.multiple = String(multiple);
+        actions.hidden = !multiple;
+        targetButton.disabled = !placing && checked.size === 0;
+        targetButton.textContent = placing ? '返回勾选' : '选择目标';
+        endButton.hidden = !placing;
+        help.textContent = !multiple ? '拖动右上角手柄，或依次点选要移动的表情包和目标位置。'
+            : placing ? '点一个未勾选的位置，已选表情包会移到它前面。'
+            : '已选 ' + checked.size + ' 个，选好后点「选择目标」。';
+        [...grid.children].forEach((tile, i) => {
+            tile.setAttribute('aria-pressed', String(multiple ? checked.has(i) : i === selected));
+        });
+    }
+
+    function moveChecked(index) {
+        const movedTo = _moveStickerSelection(draft, checked, index);
+        if (movedTo < 0) return;
+        checked.clear();
+        placing = false;
+        render();
+        grid.children[movedTo].focus({preventScroll:true});
+    }
+
+    mode.onclick = () => {
+        multiple = !multiple;
+        placing = false;
+        checked.clear();
+        selected = -1;
+        syncSelection();
+    };
+    targetButton.onclick = () => {
+        placing = !placing;
+        syncSelection();
+    };
+    endButton.onclick = () => moveChecked(draft.length);
+
+    function move(from, to) {
+        if (from === to || to < 0 || to >= draft.length) return;
+        draft.splice(to, 0, draft.splice(from, 1)[0]);
+        selected = -1;
+        render();
+        grid.children[to].focus({preventScroll:true});
+    }
+
+    function render() {
+        grid.replaceChildren(...draft.map((src, index) => {
+            const tile = document.createElement('button');
+            tile.type = 'button';
+            tile.className = 'rl-sticker-order-tile';
+            tile.dataset.stickerPosition = index;
+            tile.setAttribute('aria-label', '表情包 ' + (index + 1));
+            const image = document.createElement('img');
+            image.src = src;
+            image.alt = '';
+            image.loading = 'lazy';
+            image.draggable = false;
+            const grip = document.createElement('span');
+            grip.className = 'rl-sticker-order-grip';
+            grip.setAttribute('aria-hidden', 'true');
+            grip.textContent = '⠿';
+            tile.append(image, grip);
+            return tile;
+        }));
+        syncSelection();
+    }
+
+    grid.addEventListener('click', event => {
+        const tile = event.target.closest('[data-sticker-position]');
+        if (!tile) return;
+        const index = Number(tile.dataset.stickerPosition);
+        if (multiple) {
+            if (placing) moveChecked(index);
+            else {
+                if (checked.has(index)) checked.delete(index);
+                else checked.add(index);
+                syncSelection();
+            }
+        } else if (selected < 0 || selected === index) {
+            selected = selected === index ? -1 : index;
+            syncSelection();
+        } else move(selected, index);
+    });
+    grid.addEventListener('keydown', event => {
+        const offsets = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-4, ArrowDown:4};
+        if (multiple || !event.altKey || !Object.hasOwn(offsets, event.key) || !event.target.matches('[data-sticker-position]')) return;
+        event.preventDefault();
+        const index = Number(event.target.dataset.stickerPosition);
+        move(index, index + offsets[event.key]);
+    });
+    grid.addEventListener('pointerdown', event => {
+        const tile = event.target.closest('[data-sticker-position]');
+        if (multiple || !tile || !event.isPrimary || event.button !== 0) return;
+        if (event.pointerType === 'touch' && !event.target.closest('.rl-sticker-order-grip')) return;
+        drag = {id:event.pointerId, from:Number(tile.dataset.stickerPosition), x:event.clientX, y:event.clientY};
+        tile.setPointerCapture(event.pointerId);
+    });
+    grid.addEventListener('pointercancel', () => { drag = null; });
+    grid.addEventListener('pointerup', event => {
+        if (drag?.id !== event.pointerId) return;
+        const start = drag;
+        drag = null;
+        if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 8) return;
+        const tile = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-sticker-position]');
+        if (tile && grid.contains(tile)) move(start.from, Number(tile.dataset.stickerPosition));
+    });
+    cancel.onclick = () => dialog.close();
+    dialog.addEventListener('cancel', event => { if (save.disabled) event.preventDefault(); });
+    save.onclick = async () => {
+        save.disabled = cancel.disabled = grid.inert = true;
+        try {
+            await window.StickerAssets.saveOrder(target, draft);
+            dialog.close();
+            renderReplyLibrary();
+        } catch (error) {
+            console.error('表情排序保存失败', error);
+            showNotification('排序保存失败，请重试', 'error');
+            save.disabled = cancel.disabled = grid.inert = false;
+        }
+    };
+    dialog.addEventListener('close', () => dialog.remove(), {once:true});
+    render();
+    document.body.append(dialog);
+    dialog.showModal();
+}
+
+function _renderMyStickerTab(list) {
+    const stickers = window.myStickerLibrary || [];
+    if (!stickers.length) {
+        list.innerHTML = renderEmptyState('还没有自己的表情包');
+        return;
+    }
+    if (!_batchModeActive) _addStickerOrderButton(list, 'mine', stickers);
+    let selected = null;
+    stickers.forEach((src, index) => {
+        const item = document.createElement('div');
+        item.className = 'sticker-item rl-my-sticker';
+        const inBatch = _batchModeActive;
+        const isSelected = inBatch && _batchSelectedIndices.has(index);
+        item.classList.toggle('sticker-batch-selected', isSelected);
+        const cover = document.createElement('button');
+        cover.type = 'button';
+        cover.className = 'rl-my-sticker-cover';
+        cover.setAttribute('aria-label', `选择我的表情包 ${index + 1}`);
+        cover.setAttribute('aria-pressed', String(isSelected));
+        const img = document.createElement('img');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.src = src;
+        const remove = document.createElement('button');
+        remove.className = 'sticker-delete-btn';
+        remove.type = 'button';
+        remove.textContent = '×';
+        remove.hidden = true;
+        remove.setAttribute('aria-label', `删除表情包 ${index + 1}`);
+        const setSelected = value => {
+            item.classList.toggle('rl-my-sticker-selected', value);
+            cover.setAttribute('aria-pressed', String(value));
+            remove.hidden = !value;
+        };
+        cover.addEventListener('click', () => {
+            if (inBatch) {
+                const next = !_batchSelectedIndices.has(index);
+                if (next) _batchSelectedIndices.add(index);
+                else _batchSelectedIndices.delete(index);
+                item.classList.toggle('sticker-batch-selected', next);
+                cover.setAttribute('aria-pressed', String(next));
+                _renderModernToolbar();
+                return;
+            }
+            const toggleOff = selected === setSelected;
+            selected?.(false);
+            selected = toggleOff ? null : setSelected;
+            selected?.(true);
+        });
+        remove.addEventListener('click', async () => {
+            if (remove.disabled || !confirm('从我的表情库删除这张表情包？')) return;
+            remove.disabled = true;
+            try {
+                await window.StickerAssets.removeMine(src);
+                if (typeof renderComboMenu === 'function') renderComboMenu();
+                if (currentMajorTab === 'reply' && currentSubTab === 'my-stickers') renderReplyLibrary();
+                showNotification('已删除', 'success');
+            } catch (error) {
+                console.error('删除我的表情包失败:', error);
+                showNotification('删除失败，请重试', 'error');
+                remove.disabled = false;
+            }
+        });
+        cover.append(img);
+        item.append(cover, remove);
+        if (inBatch) {
+            const check = document.createElement('span');
+            check.className = 'sticker-batch-check';
+            check.setAttribute('aria-hidden', 'true');
+            check.textContent = '✓';
+            item.append(check);
+        }
+        list.appendChild(item);
+    });
+}
+
 function _renderStickerTab(list, itemsToRender) {
+    if (!_batchModeActive && currentMajorTab === 'reply' && currentSubTab === 'stickers') {
+        _addStickerOrderButton(list, 'partner', stickerLibrary);
+    }
     const disabledSet = _getDisabledStickerItemsSet();
+    const showRoleLabels = !_batchModeActive && window.StickerAssets && (window.XavierConversations?.profiles().length || 0) > 1;
     itemsToRender.forEach((item, index) => {
         const div = document.createElement('div');
         const isDisabled = disabledSet.has(item);
@@ -889,29 +1488,33 @@ function _renderStickerTab(list, itemsToRender) {
                 renderReplyLibrary();
             }
         });
+        if (showRoleLabels) {
+            div.append(window.StickerAssets.scopeButton([item], window.StickerAssets.scopeLabel(item)));
+        }
         list.appendChild(div);
     });
 }
-function _getDisabledItemsSet() {
+function _getDisabledItemsSet(tab = currentSubTab) {
     try {
-        const raw = localStorage.getItem('disabledReplyItems');
+        const raw = localStorage.getItem(disabledReplyStorageKey(tab));
         return raw ? new Set(JSON.parse(raw)) : new Set();
     } catch { return new Set(); }
 }
 
 function _getDisabledStickerItemsSet() {
-    try {
-        const raw = localStorage.getItem('disabledStickerItems');
-        return raw ? new Set(JSON.parse(raw)) : new Set();
-    } catch { return new Set(); }
+    return window.StickerAssets?.getDisabled() || new Set();
 }
 
 function _saveDisabledStickerItemsSet(set) {
-    localStorage.setItem('disabledStickerItems', JSON.stringify([...set]));
+    window.StickerAssets?.setDisabled(set);
 }
 
-function _saveDisabledItemsSet(set) {
-    localStorage.setItem('disabledReplyItems', JSON.stringify([...set]));
+function disabledReplyStorageKey(tab) {
+    return tab === 'learned' || tab === 'dreamfree' ? 'disabledReplyItems-' + tab : 'disabledReplyItems';
+}
+
+function _saveDisabledItemsSet(set, tab = currentSubTab) {
+    localStorage.setItem(disabledReplyStorageKey(tab), JSON.stringify([...set]));
 }
 
 function _toggleItemDisable(itemText) {
@@ -924,7 +1527,9 @@ function _toggleItemDisable(itemText) {
 
 function _batchToggleDisable() {
     const set = _getDisabledItemsSet();
-    const selectedItems = [..._batchSelectedIndices].map(i => customReplies[i]);
+    const { items } = _getGroupCtx();
+    const selectedItems = [..._batchSelectedIndices].map(i => items[i]).filter(item => item !== undefined);
+    if (!selectedItems.length) return;
     const allDisabled = selectedItems.every(item => set.has(item));
     if (allDisabled) {
         selectedItems.forEach(item => set.delete(item));
@@ -970,6 +1575,7 @@ function _runDedup() {
     const preEmoji = customEmojis.length;
     customEmojis = [...new Set(customEmojis)];
     totalRemoved += (preEmoji - customEmojis.length);
+    if (preEmoji !== customEmojis.length) saveEmojiLibraryChange();
     if (totalRemoved > 0) {
         throttledSaveData(); renderReplyLibrary();
         showNotification(`🧹 共清理了 ${totalRemoved} 条重复内容`, 'success');
@@ -982,6 +1588,7 @@ function _showGroupManager() {
     const ctx = _getGroupCtx();
     const groups = ctx.groups;
     const sourceItems = ctx.items;
+    const letterGroups = ['custom', 'learned', 'dreamfree'].includes(currentSubTab);
     const overlay = _makeOverlay();
 
     const render = () => {
@@ -992,14 +1599,14 @@ function _showGroupManager() {
                </div>`
             : groups.map((g, i) => `
                 <div style="
-                    display:flex;align-items:center;gap:10px;padding:12px 14px;
+                    position:relative;display:flex;align-items:center;gap:8px;padding:12px 34px 12px 14px;
                     border-radius:13px;border:1.5px solid var(--border-color);
-                    background:var(--primary-bg);${g.disabled ? 'opacity:0.55;' : ''}
+                    background:var(--primary-bg);
                     transition:all 0.15s;
                 ">
                     <span style="width:12px;height:12px;border-radius:50%;background:${g.color||'#868E96'};flex-shrink:0;box-shadow:0 0 0 2px ${g.color||'#868E96'}30;"></span>
-                    <span style="flex:1;font-size:13px;color:var(--text-primary);font-weight:600;">${g.name}</span>
-                    <span style="font-size:11px;color:var(--text-secondary);">${(g.items||[]).filter(t=>sourceItems.includes(t)).length} 条</span>
+                    <span style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;color:var(--text-primary);font-weight:600;${g.disabled ? 'opacity:0.55;' : ''}">${g.name}</span>
+                    <span style="font-size:11px;color:var(--text-secondary);white-space:nowrap;">${(g.items||[]).filter(t=>sourceItems.includes(t)).length} 条</span>
                     <button data-action="toggle" data-i="${i}" style="
                         width:28px;height:28px;border-radius:8px;border:1px solid var(--border-color);
                         background:${g.disabled ? 'var(--accent-color)' : 'transparent'};
@@ -1011,11 +1618,12 @@ function _showGroupManager() {
                         background:transparent;color:var(--text-secondary);cursor:pointer;
                         display:flex;align-items:center;justify-content:center;
                     " title="编辑">${ICONS.edit}</button>
-                    <button data-action="del" data-i="${i}" style="
-                        width:28px;height:28px;border-radius:8px;border:1px solid rgba(239,68,68,.25);
-                        background:transparent;color:#ef4444;cursor:pointer;
-                        display:flex;align-items:center;justify-content:center;
-                    " title="删除">${ICONS.trash}</button>
+                    ${letterGroups ? `<button type="button" data-action="letter" data-i="${i}"
+                        class="gm-letter-toggle" aria-label="从留言卡、朋友圈和信件中排除" aria-pressed="${Boolean(g.excludeFromLetters)}"
+                        title="${g.excludeFromLetters ? '已从留言卡、朋友圈和信件中排除，点击恢复' : '点击从留言卡、朋友圈和信件中排除'}">
+                        <i class="fas ${g.excludeFromLetters ? 'fa-envelope' : 'fa-envelope-open'}" aria-hidden="true"></i>
+                    </button>` : ''}
+                    <button type="button" data-action="del" data-i="${i}" class="gm-group-delete" title="删除分组" aria-label="删除分组">${ICONS.trash}</button>
                 </div>
             `).join('');
 
@@ -1026,6 +1634,9 @@ function _showGroupManager() {
                 if (action === 'toggle') {
                     groups[i].disabled = !groups[i].disabled;
                     throttledSaveData(); render(); renderReplyLibrary();
+                } else if (action === 'letter') {
+                    groups[i].excludeFromLetters = !groups[i].excludeFromLetters;
+                    throttledSaveData(); render();
                 } else if (action === 'edit') {
                     overlay.remove();
                     _showGroupEditor(groups[i], ctx);
@@ -1050,6 +1661,17 @@ function _showGroupManager() {
     panel.innerHTML = `
         <style>
             @keyframes popIn { from{opacity:0;transform:scale(.93)} to{opacity:1;transform:scale(1)} }
+            .gm-letter-toggle, .gm-group-delete {
+                display:grid;place-items:center;flex-shrink:0;padding:0;cursor:pointer;background:transparent;
+            }
+            .gm-letter-toggle {
+                width:28px;height:28px;border:1px solid var(--border-color);border-radius:8px;color:var(--text-secondary);
+            }
+            .gm-letter-toggle[aria-pressed="true"] { color:#fff;background:var(--accent-color); }
+            .gm-group-delete {
+                position:absolute;top:4px;right:4px;width:24px;height:24px;border:0;border-radius:6px;color:#ef4444;
+            }
+            .gm-group-delete:hover { background:rgba(239,68,68,.12); }
         </style>
         <div style="display:flex;align-items:center;justify-content:space-between;">
             <div style="font-size:16px;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:8px;">
@@ -1282,7 +1904,9 @@ function _showBatchGroupPicker() {
         if (confirm('还没有分组，是否立即创建？')) { _showGroupEditor(null, ctx); return; }
         return;
     }
-    const selectedItems = [..._batchSelectedIndices].map(i => sourceItems[i]);
+    const selectedItems = [..._batchSelectedIndices].map(i => sourceItems[i]).filter(item => item !== undefined);
+    if (!selectedItems.length) return;
+    const selectedTexts = new Set(selectedItems);
     const overlay = _makeOverlay();
 
     const panel = document.createElement('div');
@@ -1323,7 +1947,7 @@ function _showBatchGroupPicker() {
     panel.querySelector('#bgp-save').onclick = () => {
         const checked = panel.querySelector('input[name="bgp"]:checked');
         if (!checked) return;
-        groups.forEach(g => { if (g.items) g.items = g.items.filter(t => !selectedItems.includes(t)); });
+        groups.forEach(g => { if (g.items) g.items = g.items.filter(t => !selectedTexts.has(t)); });
         if (checked.value !== '') {
             const idx = parseInt(checked.value);
             if (!groups[idx].items) groups[idx].items = [];
@@ -1348,6 +1972,12 @@ function deleteItem(index) {
     else if (currentSubTab === 'statuses') customStatuses.splice(index, 1);
     else if (currentSubTab === 'mottos') customMottos.splice(index, 1);
     else if (currentSubTab === 'intros') customIntros.splice(index, 1);
+    else if (currentSubTab === 'partner-moods') ctx.items.splice(index, 1);
+    else if (currentSubTab === 'dreamfree' || currentSubTab === 'learned') ctx.items.splice(index, 1);
+    if (item && (currentSubTab === 'learned' || currentSubTab === 'dreamfree')) {
+        const disabled = _getDisabledItemsSet();
+        if (disabled.delete(item)) _saveDisabledItemsSet(disabled);
+    }
     if (item && ctx.groups) {
         ctx.groups.forEach(g => { if (g.items) g.items = g.items.filter(t => t !== item); });
     }
@@ -1368,6 +1998,19 @@ function editItem(index, oldText) {
         newText = prompt('修改内容:', oldText);
     }
     if (newText === null || newText.trim() === '') return;
+    if (currentSubTab === 'learned' || currentSubTab === 'dreamfree') {
+        const { items } = _getGroupCtx();
+        const normalized = normalizeStringStrict(newText);
+        if (!normalized || items.some((value, i) => i !== index && normalizeStringStrict(value) === normalized)) {
+            showNotification('该字卡已存在或内容为空', 'warning');
+            return;
+        }
+        const disabled = _getDisabledItemsSet();
+        if (disabled.delete(oldText)) {
+            disabled.add(newText.trim());
+            _saveDisabledItemsSet(disabled);
+        }
+    }
     if (_tabHasGroups()) {
         const ctx = _getGroupCtx();
         if (ctx.groups) {
@@ -1381,6 +2024,19 @@ function editItem(index, oldText) {
     else if (currentSubTab === 'statuses') customStatuses[index] = newText.trim();
     else if (currentSubTab === 'mottos') customMottos[index] = newText.trim();
     else if (currentSubTab === 'intros') customIntros[index] = newText.trim();
+    else if (currentSubTab === 'partner-moods') {
+        const { items } = _getGroupCtx();
+        const normalized = normalizeStringStrict(newText);
+        if (items.some((text, i) => i !== index && normalizeStringStrict(text) === normalized) ||
+            _builtInPartnerMoods().some(text => normalizeStringStrict(text) === normalized)) {
+            showNotification('该情绪标签已存在', 'warning');
+            return;
+        }
+        items[index] = newText.trim();
+    }
+    else if (currentSubTab === 'dreamfree' || currentSubTab === 'learned') {
+        _getGroupCtx().items[index] = newText.trim();
+    }
     throttledSaveData();
     renderReplyLibrary();
 }
@@ -1395,157 +2051,171 @@ function renderEmptyState(text) {
     </div>`;
 }
 
-function _showExportUI() {
-    // 读取公告数据（localStorage）
-    let _annCustomData = {};
-    let _annStatusPool = [];
-    try { _annCustomData = JSON.parse(localStorage.getItem('dg_custom_data') || '{}'); } catch(e) {}
-    try { _annStatusPool = JSON.parse(localStorage.getItem('dg_status_pool') || '[]'); } catch(e) {}
-    const _annTextCount = (_annCustomData.titles || []).length + (_annCustomData.notes || []).length;
-    const _annPoolCount = _annStatusPool.length;
-    const _annTotalCount = _annTextCount + _annPoolCount;
-
-    const modules = [
-        { id: '_re_replies',  icon: ICONS.comment,   label: '主字卡',        count: customReplies.length,                     key: 'customReplies' },
-        { id: '_re_pokes',    icon: ICONS.hand,      label: '拍一拍',        count: customPokes.length,                       key: 'customPokes' },
-        { id: '_re_statuses', icon: ICONS.dot,       label: '对方状态',      count: customStatuses.length,                    key: 'customStatuses' },
-        { id: '_re_mottos',   icon: ICONS.quote,     label: '顶部格言',      count: customMottos.length,                      key: 'customMottos' },
-        { id: '_re_intros',   icon: ICONS.play,      label: '开场动画',      count: customIntros.length,                      key: 'customIntros' },
-        { id: '_re_emojis',   icon: ICONS.smile,     label: 'Emoji 库',      count: customEmojis.length,                      key: 'customEmojis' },
-        { id: '_re_ann',      icon: ICONS.folderBig, label: '今日公告配置',  count: _annTotalCount,                           key: 'announcementConfig' },
-        { id: '_re_groups',   icon: ICONS.folderBig, label: '字卡分组',      count: (customReplyGroups||[]).length,            key: 'customReplyGroups',  extra: true },
-        { id: '_re_pokg',     icon: ICONS.folderBig, label: '拍一拍分组',    count: (window.customPokeGroups||[]).length,     key: 'customPokeGroups',   extra: true },
-        { id: '_re_statg',    icon: ICONS.folderBig, label: '对方状态分组',  count: (window.customStatusGroups||[]).length,   key: 'customStatusGroups', extra: true },
-    ];
-
-    // 检测当前 tab 决定哪个分组有「按分组导出」选项
-    const replyGroupsExist  = customReplyGroups        && customReplyGroups.length > 0;
-    const pokeGroupsExist   = window.customPokeGroups  && window.customPokeGroups.length > 0;
-    const statusGroupsExist = window.customStatusGroups && window.customStatusGroups.length > 0;
-    const onAnnTab          = currentMajorTab === 'announcement';
-    const anyGroupExists    = replyGroupsExist || pokeGroupsExist || statusGroupsExist || onAnnTab;
-
-    // 根据当前 tab 决定「按分组导出」对应哪个类型
-    const onPokeTab   = currentMajorTab === 'atmosphere' && currentSubTab === 'pokes';
-    const onStatusTab = currentMajorTab === 'atmosphere' && currentSubTab === 'statuses';
-    let groupExportType = null;
-    if (onAnnTab)                          groupExportType = 'announcement';
-    if (onPokeTab   && pokeGroupsExist)    groupExportType = 'pokes';
-    if (onStatusTab && statusGroupsExist)  groupExportType = 'statuses';
-    // 只有在字卡 tab（非拍一拍/状态/公告 tab）时才 fallback 到字卡分组
-    if (!groupExportType && !onPokeTab && !onStatusTab && !onAnnTab && replyGroupsExist) groupExportType = 'replies';
-
-    const groupDescMap = {
-        replies:      '仅导出指定分组的字卡内容',
-        pokes:        '仅导出指定分组的拍一拍内容',
-        statuses:     '仅导出指定分组的对方状态内容',
-        announcement: '选择要导出的公告内容模块',
-    };
-
-    if (anyGroupExists) {
-        const overlay = _makeOverlay();
-        const panel = document.createElement('div');
-        panel.style.cssText = `
-            background:var(--secondary-bg);border-radius:22px;padding:24px;
-            width:92%;max-width:380px;
-            box-shadow:0 24px 80px rgba(0,0,0,.45);
-            animation:popIn 0.22s cubic-bezier(.34,1.56,.64,1);
-        `;
-        panel.innerHTML = `
-            <style>@keyframes popIn{from{opacity:0;transform:scale(.93)}to{opacity:1;transform:scale(1)}}</style>
-            <div style="font-size:16px;font-weight:700;color:var(--text-primary);margin-bottom:6px;display:flex;align-items:center;gap:8px;">
-                ${ICONS.export} 导出方式
-            </div>
-            <div style="font-size:12px;color:var(--text-secondary);margin-bottom:18px;">请选择导出模式</div>
-            <div style="display:flex;flex-direction:column;gap:10px;">
-                <button id="_exp_all_btn" style="
-                    display:flex;align-items:center;gap:12px;padding:14px 16px;
-                    border:1.5px solid var(--border-color);border-radius:14px;
-                    background:var(--primary-bg);cursor:pointer;text-align:left;transition:border-color 0.15s;
-                ">
-                    <div style="width:38px;height:38px;border-radius:10px;background:rgba(var(--accent-color-rgb),0.12);display:flex;align-items:center;justify-content:center;color:var(--accent-color);flex-shrink:0;">${ICONS.export}</div>
-                    <div>
-                        <div style="font-size:13px;font-weight:600;color:var(--text-primary);">全量导出</div>
-                        <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">自由选择要导出的模块</div>
-                    </div>
-                </button>
-                ${groupExportType ? `
-                <button id="_exp_group_btn" style="
-                    display:flex;align-items:center;gap:12px;padding:14px 16px;
-                    border:1.5px solid var(--border-color);border-radius:14px;
-                    background:var(--primary-bg);cursor:pointer;text-align:left;transition:border-color 0.15s;
-                ">
-                    <div style="width:38px;height:38px;border-radius:10px;background:rgba(var(--accent-color-rgb),0.12);display:flex;align-items:center;justify-content:center;color:var(--accent-color);flex-shrink:0;">${ICONS.folderBig}</div>
-                    <div>
-                        <div style="font-size:13px;font-weight:600;color:var(--text-primary);">按分组导出</div>
-                        <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${groupDescMap[groupExportType] || '仅导出指定分组内容'}</div>
-                    </div>
-                </button>` : ''}
-            </div>
-            <button id="_exp_cancel_btn" style="
-                width:100%;margin-top:14px;padding:12px;border:1.5px solid var(--border-color);
-                border-radius:13px;background:none;color:var(--text-secondary);
-                font-size:13px;cursor:pointer;font-family:var(--font-family);
-            ">取消</button>
-        `;
-        overlay.appendChild(panel);
-        document.body.appendChild(overlay);
-
-        panel.querySelector('#_exp_cancel_btn').onclick = () => overlay.remove();
-        overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
-
-        panel.querySelector('#_exp_all_btn').onclick = () => {
-            overlay.remove();
-            _showIOSheet('导出字卡', '选择要导出的模块', modules, ICONS.export, (selected) => {
-                if (!selected.length) { showNotification('请至少选择一项', 'error'); return; }
-                _doExport(selected);
-            });
-        };
-
-        const groupBtn = panel.querySelector('#_exp_group_btn');
-        if (groupBtn) {
-            groupBtn.onclick = () => {
-                overlay.remove();
-                if (groupExportType === 'announcement') {
-                    _showAnnouncementExportPicker();
-                } else {
-                    _showGroupExportPicker(groupExportType);
+function _libraryAssetModules() {
+    const lists = (existing, incoming, overwrite) => [...new Set([...(overwrite ? [] : existing), ...incoming])];
+    const stickers = values => values.filter(value => typeof value === 'string' &&
+        /^(?:data:image\/|https?:\/\/|(?:\.\/)?image\/)/i.test(value) && !/["'<>]/.test(value));
+    const imageModule = (key, owner, label) => ({
+        id: '_rl_' + key, key, label, icon: ICONS.folderBig, section: '形象库',
+        count: () => {
+            const pool = window.ImagePool?.getPool();
+            const prefix = owner === 'partner' ? 'partner' : 'my';
+            return (pool?.[prefix+'NamePool']?.length || 0) + (pool?.[prefix+'AvatarHashes']?.length || 0);
+        },
+        measure: data => (data?.names?.length || 0) + (data?.avatars?.length || 0),
+        read: () => window.ImagePool.exportLibrary(owner),
+        restore: (data, overwrite) => window.ImagePool.restoreLibrary(owner, data, overwrite)
+    });
+    const cardModule = (key, tab, label) => ({
+        id: '_rl_' + key, key, label, icon: ICONS.comment, section: '回复库',
+        count: () => _getGroupCtx(tab).items.length,
+        measure: data => Array.isArray(data?.items) ? data.items.length : 0,
+        read: () => {
+            const { items, groups } = _getGroupCtx(tab);
+            return { items, groups, disabled: [..._getDisabledItemsSet(tab)] };
+        },
+        restore: (data, overwrite) => {
+            const { items, groups } = _getGroupCtx(tab);
+            const incoming = Array.isArray(data?.items) ? data.items.filter(text => typeof text === 'string' && text.trim()) : [];
+            const nextItems = lists(items, incoming, overwrite);
+            const before = items.length;
+            items.length = 0;
+            for (const item of nextItems) items.push(item);
+            const byName = new Map((overwrite ? [] : groups).map(group => [group.name, group]));
+            for (const group of Array.isArray(data?.groups) ? data.groups : []) {
+                if (typeof group?.name !== 'string' || !Array.isArray(group.items)) continue;
+                const previous = byName.get(group.name);
+                const groupItems = group.items.filter(text => nextItems.includes(text));
+                byName.set(group.name, { ...(previous || group), items: lists(previous?.items || [], groupItems, false) });
+            }
+            groups.length = 0;
+            for (const group of byName.values()) groups.push(group);
+            const disabled = new Set(overwrite ? [] : _getDisabledItemsSet(tab));
+            for (const text of Array.isArray(data?.disabled) ? data.disabled : []) {
+                if (nextItems.includes(text)) disabled.add(text);
+            }
+            _saveDisabledItemsSet(disabled, tab);
+            if (currentSubTab === tab) _batchSelectedIndices.clear();
+            return overwrite ? nextItems.length : nextItems.length - before;
+        }
+    });
+    const periodKeys = ['approaching','during','delayed'];
+    const period = () => window.periodCareMessages || {};
+    const periodCount = data => periodKeys.reduce((count,key) => count + (data[key]?.length || 0),0);
+    return [
+        {id:'_rl_partner_stickers', key:'stickerLibrary', label:'对方的表情库', icon:ICONS.smile, section:'表情与语音',
+            count:()=>stickerLibrary.length, measure:data=>data.length, read:()=>window.StickerAssets.exportPartner(),
+            restore:(data,overwrite)=>window.StickerAssets.restorePartner(data,overwrite)},
+        {id:'_rl_my_stickers', key:'myStickerLibrary', label:'我的表情库', icon:ICONS.smile, section:'表情与语音',
+            count:()=>window.myStickerLibrary.length, measure:data=>data.length, read:()=>window.myStickerLibrary,
+            restore:(data,overwrite)=>{window.myStickerLibrary=lists(window.myStickerLibrary,stickers(data),overwrite);}},
+        {id:'_rl_voice', key:'voiceLibrary', label:'语音库', icon:ICONS.play, section:'表情与语音',
+            count:()=>settings.voiceLibrary?.length || 0, measure:data=>data.length,
+            restore:(_,overwrite,zip)=>window.VoiceLibrary.restoreVoiceArchive(zip,overwrite)},
+        imageModule('partnerImageLibrary','partner','对方的头像和昵称'),
+        imageModule('myImageLibrary','me','我的头像和昵称'),
+        { id: '_rl_partner_moods', key: 'customPartnerMoods', label: '心情字卡', icon: ICONS.smile, section: '回复库',
+            count: () => (window.customPartnerMoods || []).length,
+            measure: data => normalizePartnerMoodLabels(data).length,
+            read: () => window.customPartnerMoods || [],
+            restore: (data, overwrite) => {
+                const incoming = normalizePartnerMoodLabels(data);
+                const existing = overwrite ? [] : (window.customPartnerMoods || []);
+                window.customPartnerMoods = normalizePartnerMoodLabels([...existing, ...incoming]);
+                if (currentSubTab === 'partner-moods') _batchSelectedIndices.clear();
+                return window.customPartnerMoods.length - existing.length;
+            } },
+        cardModule('learnedReplyLibrary', 'learned', 'TA的收藏'),
+        cardModule('dreamFreeLibrary', 'dreamfree', '自由拼词素材'),
+        {id:'_rl_period', key:'periodCareLibrary', label:'经期字卡', icon:ICONS.comment, section:'回复库',
+            count:()=>periodCount(period()), measure:periodCount, read:period,
+            restore:async(data,overwrite)=>{
+                const restored=Object.fromEntries(periodKeys.map(key=>[key,lists(period()[key]||[],data[key]||[],overwrite)]));
+                await localforage.setItem('periodCareMessages',restored);
+                window.periodCareMessages=restored;
+            }},
+        {id:'_rl_ann_images', key:'announcementImages', label:'公告背景图片', icon:ICONS.folderBig, section:'公告',
+            count:()=>['dg_header_bg','dg_overlay_bg'].filter(key=>localStorage.getItem(key)).length,
+            measure:data=>Object.values(data).filter(Boolean).length,
+            read:()=>({header:localStorage.getItem('dg_header_bg'),overlay:localStorage.getItem('dg_overlay_bg')}),
+            restore:(data,overwrite)=>{
+                for(const [prop,key] of [['header','dg_header_bg'],['overlay','dg_overlay_bg']]){
+                    if(!overwrite&&localStorage.getItem(key))continue;
+                    if(typeof data[prop]==='string'&&data[prop].startsWith('data:image/'))localStorage.setItem(key,data[prop]);
+                    else if(overwrite&&data[prop]===null)localStorage.removeItem(key);
                 }
-            };
-        }
-        return;
+            }}
+    ];
+}
+
+function _showExportUI() {
+    const getAnnouncement=()=>{
+        let customData={},statusPool=[];
+        try{customData=JSON.parse(localStorage.getItem('dg_custom_data')||'{}')||{};}catch(e){}
+        try{statusPool=JSON.parse(localStorage.getItem('dg_status_pool')||'[]')||[];}catch(e){}
+        return {customData,statusPool};
+    };
+    const ann=getAnnouncement();
+    const assets=_libraryAssetModules();
+    const modules = [
+        {key:'customReplies', label:'主字卡', icon:ICONS.comment, section:'回复库', read:()=>customReplies},
+        {key:'customReplyGroups', label:'主字卡分组', icon:ICONS.folderBig, section:'回复库', read:()=>window.customReplyGroups||[]},
+        ...assets.filter(m=>m.section==='回复库'),
+        {key:'customEmojis', label:'Emoji 库', icon:ICONS.smile, section:'表情与语音', read:()=>customEmojis},
+        ...assets.filter(m=>m.section==='表情与语音'),
+        {key:'customPokes', label:'拍一拍', icon:ICONS.hand, section:'氛围感', read:()=>customPokes},
+        {key:'customPokeGroups', label:'拍一拍分组', icon:ICONS.folderBig, section:'氛围感', read:()=>window.customPokeGroups||[]},
+        {key:'customStatuses', label:'对方状态', icon:ICONS.dot, section:'氛围感', read:()=>customStatuses},
+        {key:'customStatusGroups', label:'对方状态分组', icon:ICONS.folderBig, section:'氛围感', read:()=>window.customStatusGroups||[]},
+        {key:'customMottos', label:'顶部格言', icon:ICONS.quote, section:'氛围感', read:()=>customMottos},
+        {key:'customIntros', label:'开场动画', icon:ICONS.play, section:'氛围感', read:()=>customIntros},
+        ...assets.filter(m=>m.section==='形象库'),
+        {key:'announcementConfig', label:'公告文案和状态库', icon:ICONS.folderBig, section:'公告',
+            count:()=>(ann.customData.titles||[]).length+(ann.customData.notes||[]).length+ann.statusPool.length, read:getAnnouncement},
+        ...assets.filter(m=>m.section==='公告')
+    ].map(m=>({...m,id:'_re_'+m.key,count:m.count?m.count():m.read().length}));
+
+    let groupPicker=null;
+    if(currentMajorTab==='announcement')groupPicker=_showAnnouncementExportPicker;
+    else {
+        const type=currentMajorTab==='atmosphere'&&currentSubTab==='pokes'?'pokes':
+            currentMajorTab==='atmosphere'&&currentSubTab==='statuses'?'statuses':
+            ['learned','dreamfree'].includes(currentSubTab)?currentSubTab:'replies';
+        const groups={pokes:window.customPokeGroups,statuses:window.customStatusGroups,replies:window.customReplyGroups,
+            learned:window.learnedReplyGroups,dreamfree:window.dreamFreeGroups};
+        if(groups[type]?.length)groupPicker=()=>_showGroupExportPicker(type);
     }
-
-    _showIOSheet('导出字卡', '选择要导出的模块', modules, ICONS.export, (selected) => {
-        if (!selected.length) { showNotification('请至少选择一项', 'error'); return; }
-        _doExport(selected);
-    });
+    _showIOSheet('导出自定义回复','勾选要打包的内容',modules,ICONS.export,_doExport,false,groupPicker);
 }
 
-function _doExport(selectedModules) {
-    const libraryData = { exportDate: new Date().toISOString(), modules: [] };
-    selectedModules.forEach(m => {
-        if (m.key === 'customReplies')         { libraryData.customReplies      = customReplies;                  libraryData.modules.push('replies'); }
-        else if (m.key === 'customPokes')      { libraryData.customPokes        = customPokes;                    libraryData.modules.push('pokes'); }
-        else if (m.key === 'customStatuses')   { libraryData.customStatuses     = customStatuses;                 libraryData.modules.push('statuses'); }
-        else if (m.key === 'customMottos')     { libraryData.customMottos       = customMottos;                   libraryData.modules.push('mottos'); }
-        else if (m.key === 'customIntros')     { libraryData.customIntros       = customIntros;                   libraryData.modules.push('intros'); }
-        else if (m.key === 'customEmojis')     { libraryData.customEmojis       = customEmojis;                   libraryData.modules.push('emojis'); }
-        else if (m.key === 'customReplyGroups')  { libraryData.customReplyGroups  = window.customReplyGroups  || []; libraryData.modules.push('groups'); }
-        else if (m.key === 'customPokeGroups')   { libraryData.customPokeGroups   = window.customPokeGroups   || []; libraryData.modules.push('pokeGroups'); }
-        else if (m.key === 'customStatusGroups') { libraryData.customStatusGroups = window.customStatusGroups || []; libraryData.modules.push('statusGroups'); }
-        else if (m.key === 'announcementConfig') {
-            let _acd = {}; let _asp = [];
-            try { _acd = JSON.parse(localStorage.getItem('dg_custom_data') || '{}'); } catch(e) {}
-            try { _asp = JSON.parse(localStorage.getItem('dg_status_pool') || '[]'); } catch(e) {}
-            libraryData.announcementConfig = { customData: _acd, statusPool: _asp };
-            libraryData.modules.push('announcementConfig');
+async function _doExport(selected) {
+    if(!selected.length){showNotification('请至少选择一项','error');return;}
+    const exportDate=new Date().toISOString();
+    const fileName='reply-library-'+exportDate.slice(0,10);
+    try {
+        const data={exportDate,modules:selected.map(m=>m.key)};
+        const includeVoice=selected.some(m=>m.key==='voiceLibrary'&&m.count>0);
+        const zip=includeVoice?new JSZip():null;
+        if(zip)showNotification('正在打包自定义回复和语音…','info');
+        await Promise.all(selected.map(async module=>{
+            if(module.key==='voiceLibrary'){
+                if(zip)data.voiceLibrary=await window.VoiceLibrary.writeVoiceArchive(zip);
+            }else data[module.key]=structuredClone(await module.read());
+        }));
+        if(zip){
+            zip.file('library.json',JSON.stringify(data));
+            const file=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:4}});
+            downloadFileFallback(file,fileName+'.zip');
+        }else{
+            exportDataToMobileOrPC(JSON.stringify(data),fileName+'.json');
         }
-    });
-    const fileName = `reply-library-${libraryData.modules.join('+')}-${new Date().toISOString().slice(0,10)}.json`;
-    exportDataToMobileOrPC(JSON.stringify(libraryData, null, 2), fileName);
-    showNotification('✓ 字卡导出成功', 'success');
+        showNotification('自定义回复已打包','success');
+    }catch(error){
+        console.error('自定义回复导出失败:',error);
+        showNotification('导出失败，请检查语音或图片是否仍可读取','error');
+    }
 }
+
 
 function _showGroupExportPicker(type) {
     // type: 'replies' | 'pokes' | 'statuses'
@@ -1556,7 +2226,10 @@ function _showGroupExportPicker(type) {
         pokes:    { groups: window.customPokeGroups   || [], items: customPokes,      groupKey: 'customPokeGroups',   itemKey: 'customPokes',    moduleTag: ['pokes','pokeGroups'],     filePrefix: 'poke-groups',   label: '拍一拍',  successUnit: '条拍一拍' },
         statuses: { groups: window.customStatusGroups || [], items: customStatuses,   groupKey: 'customStatusGroups', itemKey: 'customStatuses', moduleTag: ['statuses','statusGroups'],filePrefix: 'status-groups', label: '对方状态',successUnit: '条状态' },
     };
-    const cfg = cfgMap[type] || cfgMap.replies;
+    const assetKey = { learned: 'learnedReplyLibrary', dreamfree: 'dreamFreeLibrary' }[type];
+    const cfg = assetKey
+        ? { ..._getGroupCtx(type), moduleTag: [assetKey], filePrefix: type + '-groups', label: '字卡', successUnit: '条字卡' }
+        : cfgMap[type] || cfgMap.replies;
 
     const overlay = _makeOverlay();
     const panel = document.createElement('div');
@@ -1617,11 +2290,16 @@ function _showGroupExportPicker(type) {
         const libraryData = {
             exportDate: new Date().toISOString(),
             modules: cfg.moduleTag,
-            [cfg.itemKey]:  [...allItems],
-            [cfg.groupKey]: exportGroups,
+            ...(!assetKey && { [cfg.itemKey]: [...allItems], [cfg.groupKey]: exportGroups }),
             _groupExport: true,
             _groupExportType: type
         };
+        if (assetKey) {
+            libraryData[assetKey] = {
+                items: [...allItems], groups: exportGroups,
+                disabled: [..._getDisabledItemsSet(type)].filter(text => allItems.has(text))
+            };
+        }
         const groupNames = selectedGroups.map(g => g.name).join('+');
         const fileName = `${cfg.filePrefix}-${groupNames}-${new Date().toISOString().slice(0,10)}.json`;
         exportDataToMobileOrPC(JSON.stringify(libraryData, null, 2), fileName);
@@ -1721,7 +2399,7 @@ function _normalizeImportData(data) {
     if (!data || typeof data !== 'object') return data;
     const knownKeys = ['customReplies','customPokes','customStatuses','customMottos','customIntros','customEmojis',
                        'customReplyGroups','customPokeGroups','customStatusGroups','disabledDefaultReplies',
-                       'announcementConfig','announcementText','announcementStatusPool'];
+                       'announcementConfig','announcementText','announcementStatusPool','qaQuestionLibrary', 'stickerLibrary','myStickerLibrary','partnerImageLibrary','myImageLibrary','voiceLibrary','dreamFreeLibrary','learnedReplyLibrary','periodCareLibrary','announcementImages','customPartnerMoods'];
     const hasNewFormat = knownKeys.some(k => data[k] !== undefined && data[k] !== null);
     if (hasNewFormat) return data;
     if (Array.isArray(data)) {
@@ -1730,11 +2408,11 @@ function _normalizeImportData(data) {
     return data;
 }
 
-function _showImportUI(data) {
+function _showImportUI(data, voiceZip = null) {
     const knownFields = ['customReplies','customPokes','customStatuses','customMottos','customIntros','customEmojis',
                          'customReplyGroups','customPokeGroups','customStatusGroups',
-                         'announcementConfig','announcementText','announcementStatusPool'];
-    const hasValid = knownFields.some(f => data[f] !== undefined && data[f] !== null);
+                         'announcementConfig','announcementText','announcementStatusPool','qaQuestionLibrary', 'stickerLibrary','myStickerLibrary','partnerImageLibrary','myImageLibrary','voiceLibrary','dreamFreeLibrary','learnedReplyLibrary','periodCareLibrary','announcementImages','customPartnerMoods'];
+    const hasValid = data && knownFields.some(f => data[f] !== undefined && data[f] !== null);
     if (!hasValid) { showNotification('无效的字卡备份文件', 'error'); return; }
 
     // 计算公告模块的 displayCount
@@ -1760,13 +2438,18 @@ function _showImportUI(data) {
         { id: '_ri_groups',   icon: ICONS.folderBig, label: '字卡分组',      data: data.customReplyGroups,   key: 'customReplyGroups',  extra: true },
         { id: '_ri_pokg',     icon: ICONS.folderBig, label: '拍一拍分组',    data: data.customPokeGroups,    key: 'customPokeGroups',   extra: true },
         { id: '_ri_statg',    icon: ICONS.folderBig, label: '对方状态分组',  data: data.customStatusGroups,  key: 'customStatusGroups', extra: true },
+        { id: '_ri_qa', icon: ICONS.comment, label: '旧版 Q&A 题库', data: data.qaQuestionLibrary, key: 'qaQuestionLibrary' },
+        ..._libraryAssetModules().filter(m => m.key !== 'voiceLibrary' || voiceZip).map(m => ({...m, data: data[m.key], displayCount: data[m.key] == null ? undefined : m.measure(data[m.key])})),
     ].filter(m => m.data !== undefined && m.data !== null && (Array.isArray(m.data) ? m.data.length > 0 && m.data[0] !== undefined : true));
 
-    _showIOSheet(`导入字卡`, `文件中包含 ${modules.length} 个模块`, modules, ICONS.import, (selected, mode) => {
+    _showIOSheet('导入自定义回复', `文件中包含 ${modules.length} 个模块`, modules, ICONS.import, async (selected, mode) => {
         if (!selected.length) { showNotification('请至少选择一项', 'error'); return; }
         try {
             const overwrite = mode === 'overwrite';
             let totalAdded = 0;
+            for(const module of selected) {
+                if(module.restore) totalAdded += await module.restore(module.data, overwrite, voiceZip) || 0;
+            }
             if (overwrite) {
                 selected.forEach(m => {
                     if (m.key === 'customReplies')         { customReplies               = data.customReplies;       totalAdded += data.customReplies.length; }
@@ -1774,7 +2457,10 @@ function _showImportUI(data) {
                     else if (m.key === 'customStatuses')   { customStatuses              = data.customStatuses;      totalAdded += data.customStatuses.length; }
                     else if (m.key === 'customMottos')     { customMottos                = data.customMottos;        totalAdded += data.customMottos.length; }
                     else if (m.key === 'customIntros')     { customIntros                = data.customIntros;        totalAdded += data.customIntros.length; }
-                    else if (m.key === 'customEmojis')     { customEmojis                = data.customEmojis; }
+                    else if (m.key === 'customEmojis') {
+                        customEmojis = data.customEmojis;
+                        saveEmojiLibraryChange();
+                    }
                     else if (m.key === 'customReplyGroups')  { window.customReplyGroups  = data.customReplyGroups; }
                     else if (m.key === 'customPokeGroups')   { window.customPokeGroups   = data.customPokeGroups; }
                     else if (m.key === 'customStatusGroups') { window.customStatusGroups = data.customStatusGroups; }
@@ -1789,6 +2475,13 @@ function _showImportUI(data) {
                     }
                     else if (m.key === 'announcementStatusPool') {
                         localStorage.setItem('dg_status_pool', JSON.stringify(_annPool));
+                    }
+                    else if (m.key === 'qaQuestionLibrary') {
+                        if (typeof qaData !== 'undefined' && qaData) {
+                            qaData.questionLibrary = data.qaQuestionLibrary || [];
+                            if (typeof saveQaData === 'function') saveQaData();
+                            totalAdded += qaData.questionLibrary.length;
+                        }
                     }
                 });
             } else {
@@ -1815,6 +2508,7 @@ function _showImportUI(data) {
                         totalAdded += customIntros.length - before;
                     } else if (m.key === 'customEmojis') {
                         customEmojis = [...new Set([...customEmojis, ...data.customEmojis])];
+                        saveEmojiLibraryChange();
                     } else if (m.key === 'customReplyGroups') {
                         if (!window.customReplyGroups) window.customReplyGroups = [];
                         data.customReplyGroups.forEach(dg => {
@@ -1854,6 +2548,19 @@ function _showImportUI(data) {
                         const existStatuses = new Set(pool.map(p => p.status));
                         _annPool.forEach(p => { if (!existStatuses.has(p.status)) pool.push(p); });
                         localStorage.setItem('dg_status_pool', JSON.stringify(pool));
+                    } else if (m.key === 'qaQuestionLibrary') {
+                        if (typeof qaData !== 'undefined' && qaData) {
+                            if (!Array.isArray(qaData.questionLibrary)) qaData.questionLibrary = [];
+                            const before = qaData.questionLibrary.length;
+                            (data.qaQuestionLibrary || []).forEach(q => {
+                                const norm = String(q).replace(/\s+/g, '');
+                                if (!qaData.questionLibrary.some(x => String(x).replace(/\s+/g, '') === norm)) {
+                                    qaData.questionLibrary.push(q);
+                                }
+                            });
+                            totalAdded += qaData.questionLibrary.length - before;
+                            if (typeof saveQaData === 'function') saveQaData();
+                        }
                     }
                 });
             }
@@ -1862,17 +2569,16 @@ function _showImportUI(data) {
             if (typeof window.renderAnnStatusPool === 'function') window.renderAnnStatusPool();
             showNotification(`✓ 导入成功（${overwrite ? '覆盖' : '追加'}）${totalAdded > 0 ? `，共 ${totalAdded} 条` : ''}`, 'success', 3000);
         } catch (err) {
-            console.error('字卡导入失败:', err);
-            showNotification('导入过程中发生错误：' + err.message, 'error');
+            console.error('自定义回复导入失败:', err);
+            showNotification('导入未完成，请检查文件或可用存储空间', 'error');
         }
     }, true);
 }
 
-function _showIOSheet(title, subtitle, modules, icon, onConfirm, showMode = false) {
+function _showIOSheet(title, subtitle, modules, icon, onConfirm, showMode = false, onGroup = null) {
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.6);backdrop-filter:blur(10px);display:flex;align-items:flex-end;justify-content:center;animation:fadeIn 0.2s ease;';
 
-    let modeVal = 'merge';
 
     overlay.innerHTML = `
         <style>
@@ -1898,8 +2604,10 @@ function _showIOSheet(title, subtitle, modules, icon, onConfirm, showMode = fals
                 border-radius:50%;background:#fff;transition:transform 0.2s;
                 transform:translateX(18px);box-shadow:0 1px 3px rgba(0,0,0,.2);
             }
-            .io-toggle.off { background:var(--border-color); }
-            .io-toggle.off .knob { transform:translateX(0); }
+            .io-section{padding:6px 2px 2px;color:var(--text-secondary);font-size:12px;font-weight:600}
+            .io-checkbox{position:absolute;opacity:0;width:1px;height:1px}
+            .io-checkbox:not(:checked)+.io-toggle{background:var(--border-color)}
+            .io-checkbox:not(:checked)+.io-toggle .knob{transform:translateX(0)}
         </style>
         <div style="
             background:var(--secondary-bg);border-radius:24px 24px 0 0;
@@ -1921,18 +2629,21 @@ function _showIOSheet(title, subtitle, modules, icon, onConfirm, showMode = fals
                 </button>
             </div>
             <div style="overflow-y:auto;padding:8px 22px;display:flex;flex-direction:column;gap:7px;flex:1;">
-                ${modules.map(m => `
-                    <div class="io-module-row">
+                ${modules.map((m,i) => `
+                    ${m.section && m.section!==modules[i-1]?.section?`<div class="io-section">${m.section}</div>`:''}
+                    <label class="io-module-row">
                         <div class="io-icon-box">${m.icon}</div>
                         <div style="flex:1;">
                             <div style="font-size:13px;font-weight:600;color:var(--text-primary);">${m.label}</div>
                             <div style="font-size:11px;color:var(--text-secondary);">${m.displayCount !== undefined ? m.displayCount : (m.data ? m.data.length : m.count)} 条${m.extra ? ' · 含分组结构' : ''}</div>
                         </div>
-                        <div class="io-toggle" data-id="${m.id}"><div class="knob"></div></div>
-                        <input type="checkbox" id="${m.id}" checked style="display:none;">
-                    </div>
+                        <input class="io-checkbox" type="checkbox" id="${m.id}" checked>
+                        <span class="io-toggle" aria-hidden="true"><span class="knob"></span></span>
+                    </label>
                 `).join('')}
             </div>
+            ${!showMode ? '<div style="display:flex;gap:8px;padding:4px 22px"><button type="button" id="_io_select_all" class="modal-btn modal-btn-secondary">全选</button><button type="button" id="_io_select_none" class="modal-btn modal-btn-secondary">清空选择</button></div>' : ''}
+            ${onGroup ? '<button type="button" id="_io_groups" class="modal-btn modal-btn-secondary" style="margin:8px 22px">按现有分组导出</button>' : ''}
             ${showMode ? `
             <div style="padding:8px 22px;flex-shrink:0;">
                 <div style="display:flex;align-items:center;gap:8px;padding:11px 14px;border-radius:13px;background:var(--primary-bg);border:1.5px solid var(--border-color);">
@@ -1958,21 +2669,17 @@ function _showIOSheet(title, subtitle, modules, icon, onConfirm, showMode = fals
     `;
     document.body.appendChild(overlay);
 
-    overlay.querySelectorAll('.io-toggle').forEach(sw => {
-        sw.onclick = () => {
-            const cb = document.getElementById(sw.dataset.id);
-            cb.checked = !cb.checked;
-            sw.classList.toggle('off', !cb.checked);
-        };
-    });
-
+    const selectAll=checked=>overlay.querySelectorAll('.io-checkbox').forEach(input=>{input.checked=checked;});
+    overlay.querySelector('#_io_select_all')?.addEventListener('click',()=>selectAll(true));
+    overlay.querySelector('#_io_select_none')?.addEventListener('click',()=>selectAll(false));
     const close = () => { overlay.style.animation = 'fadeOut 0.15s ease forwards'; setTimeout(() => overlay.remove(), 150); };
     overlay.querySelector('#_io_close').onclick = close;
     overlay.querySelector('#_io_cancel').onclick = close;
+    if(onGroup)overlay.querySelector('#_io_groups').onclick=()=>{overlay.remove();onGroup();};
     overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
 
     overlay.querySelector('#_io_confirm').onclick = () => {
-        const selected = modules.filter(m => document.getElementById(m.id)?.checked);
+        const selected = modules.filter(m => overlay.querySelector('#'+m.id)?.checked);
         const mode = showMode ? (document.getElementById('_io_overwrite')?.checked ? 'overwrite' : 'merge') : 'export';
         close();
         onConfirm(selected, mode);
@@ -2136,24 +2843,22 @@ function _showBatchAddDialog() {
     panel.querySelector('#ba-confirm').onclick = () => {
         const lines = ta.value.split('\n').map(l => l.trim()).filter(Boolean);
         if (!lines.length) { showNotification('请输入内容', 'warning'); return; }
-        let added = 0, skipped = 0;
+        const existing = new Set(ctx.items.map(normalizeStringStrict));
+        if (currentSubTab === 'custom') {
+            CONSTANTS.REPLY_MESSAGES.forEach(text => existing.add(normalizeStringStrict(text)));
+        } else if (currentSubTab === 'partner-moods') {
+            _builtInPartnerMoods().forEach(text => existing.add(normalizeStringStrict(text)));
+        }
         const newItems = [];
-        lines.forEach(val => {
-            const norm = normalizeStringStrict(val);
-            const isDup = currentSubTab === 'custom'
-                ? (customReplies.some(r => normalizeStringStrict(r) === norm) || CONSTANTS.REPLY_MESSAGES.some(r => normalizeStringStrict(r) === norm))
-                : currentSubTab === 'pokes'
-                ? customPokes.some(r => normalizeStringStrict(r) === norm)
-                : currentSubTab === 'statuses'
-                ? customStatuses.some(r => normalizeStringStrict(r) === norm)
-                : false;
-            if (isDup) { skipped++; return; }
-            if (currentSubTab === 'custom') { customReplies.push(val); newItems.push(val); }
-            else if (currentSubTab === 'pokes') { customPokes.push(val); newItems.push(val); }
-            else if (currentSubTab === 'statuses') { customStatuses.push(val); newItems.push(val); }
-            else if (currentSubTab === 'mottos') customMottos.push(val);
-            added++;
-        });
+        for (const text of lines) {
+            const normalized = normalizeStringStrict(text);
+            if (existing.has(normalized)) continue;
+            existing.add(normalized);
+            newItems.push(text);
+        }
+        newItems.forEach(text => ctx.items.push(text));
+        const added = newItems.length;
+        const skipped = lines.length - added;
         if (_selectedGroupIdx >= 0 && newItems.length > 0 && groups) {
             const targetGroup = groups[_selectedGroupIdx];
             if (targetGroup) {
@@ -2177,65 +2882,13 @@ function initReplyLibraryListeners() {
     if (entryBtn) {
         entryBtn.addEventListener('click', () => {
             hideModal(DOMElements.advancedModal.modal);
-            currentMajorTab = 'reply';
-            currentSubTab = 'custom';
-            _batchModeActive = false;
-            _batchSelectedIndices.clear();
-            _searchVisible = false;
-            _searchQuery = '';
-            _activeGroupFilter = null;
-            // 确保公告面板隐藏、列表区域显示
-            const annPanel = document.getElementById('announcement-panel');
-            const listArea = document.getElementById('custom-replies-list');
-            const subTabs  = document.getElementById('cr-sub-tabs');
-            const addBtn2  = document.getElementById('add-custom-reply');
-            const batchTb  = document.getElementById('batch-ops-toolbar');
-            if (annPanel)  annPanel.style.display = 'none';
-            if (listArea)  listArea.style.display = '';
-            if (subTabs)   subTabs.style.display = '';
-            if (addBtn2)   addBtn2.style.display = '';
-            if (batchTb)   batchTb.style.display = '';
-            document.querySelectorAll('.sidebar-btn').forEach(b => {
-                b.classList.toggle('active', b.dataset.major === 'reply');
-            });
-            renderReplyLibrary();
+            selectReplyLibraryTab('reply');
             showModal(DOMElements.customRepliesModal.modal);
         });
     }
 
-    document.querySelectorAll('.sidebar-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            document.querySelectorAll('.sidebar-btn').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            currentMajorTab = btn.dataset.major;
-
-            if (currentMajorTab === 'announcement') {
-                // switchToAnnouncementPanel 内部已处理所有清理，这里不重复操作
-                if (typeof window.switchToAnnouncementPanel === 'function') window.switchToAnnouncementPanel();
-                return;
-            }
-
-            const listArea = document.getElementById('custom-replies-list');
-            const annPanel = document.getElementById('announcement-panel');
-            const crToolbar = document.getElementById('cr-toolbar');
-            const subTabs = document.getElementById('cr-sub-tabs');
-            const addBtn = document.getElementById('add-custom-reply');
-            const titleEl = document.getElementById('cr-modal-title');
-            if (listArea) listArea.style.display = '';
-            if (annPanel) annPanel.style.display = 'none';
-            if (crToolbar) crToolbar.style.display = '';
-            if (subTabs) subTabs.style.display = '';
-            if (addBtn) addBtn.style.display = '';
-            if (titleEl) titleEl.textContent = '内容管理';
-
-            _batchModeActive = false;
-            _batchSelectedIndices.clear();
-            _searchVisible = false;
-            _searchQuery = '';
-            _activeGroupFilter = null;
-            currentSubTab = LIBRARY_CONFIG[currentMajorTab].tabs[0].id;
-            renderReplyLibrary();
-        });
+    document.querySelectorAll('#custom-replies-modal .sidebar-btn').forEach(btn => {
+        btn.addEventListener('click', () => selectReplyLibraryTab(btn.dataset.major));
     });
 
     document.addEventListener('click', e => {
@@ -2261,44 +2914,52 @@ function initReplyLibraryListeners() {
     const importInput = document.getElementById('import-replies-input');
     if (importInput && !importInput._bound) {
         importInput._bound = true;
-        importInput.addEventListener('change', e => {
+        importInput.addEventListener('change', async e => {
             const file = e.target.files[0];
-            if (!file) return;
             e.target.value = '';
-            if (file.size > 50 * 1024 * 1024) { showNotification('文件过大', 'error'); return; }
-            const reader = new FileReader();
-            reader.onload = ev => {
-                let data;
-                try {
-                    data = _parseFlexibleJSON(ev.target.result);
-                } catch {
-                    showNotification('文件解析失败，请检查文件格式', 'error');
-                    return;
+            if (!file) return;
+            try {
+                if (/\.zip$/i.test(file.name)) {
+                    const zip = await JSZip.loadAsync(file);
+                    const library=zip.file('library.json');
+                    if(library)_showImportUI(_normalizeImportData(_parseFlexibleJSON(await library.async('string'))),zip);
+                    else {
+                        await window.VoiceLibrary.importVoiceLibrary(file);
+                        renderReplyLibrary();
+                    }
+                } else {
+                    _showImportUI(_normalizeImportData(_parseFlexibleJSON(await file.text())));
                 }
-                data = _normalizeImportData(data);
-                _showImportUI(data);
-            };
-            reader.onerror = () => showNotification('文件读取失败', 'error');
-            reader.readAsText(file, 'UTF-8');
+            } catch (error) {
+                console.error('无法读取自定义回复备份:',error);
+                showNotification('文件读取失败，请检查备份格式','error');
+            }
         });
     }
+
 
     const addBtn = document.getElementById('add-custom-reply');
     if (addBtn) {
         addBtn.addEventListener('click', () => {
+            if (currentSubTab === 'my-stickers') {
+                document.getElementById('my-sticker-quick-upload')?.click();
+                return;
+            }
             if (currentSubTab === 'stickers') {
-                document.getElementById('sticker-file-input')?.click(); return;
+                const input = document.getElementById('sticker-file-input');
+                if (input) window.StickerAssets.prepareUpload(input);
+                return;
             }
             if (currentSubTab === 'emojis') {
                 const input = prompt('请输入要添加的 Emoji（支持组合表情）:');
                 if (input?.trim()) {
                     customEmojis.push(input.trim());
-                    throttledSaveData(); renderReplyLibrary();
-                    showNotification('✓ Emoji 已添加', 'success');
+                    saveEmojiLibraryChange('✓ Emoji 已添加');
+                    renderReplyLibrary();
                 }
                 return;
             }
-            if (currentSubTab === 'custom' || currentSubTab === 'pokes' || currentSubTab === 'statuses') {
+            if (_tabHasGroups() || currentSubTab === 'partner-moods') {
                 _showBatchAddDialog(); return;
             }
             let input;
@@ -2331,7 +2992,7 @@ function initReplyLibraryListeners() {
 }
 
 function getCategoryName(tabId) {
-    return { custom: '回复', pokes: '拍一拍', statuses: '状态', mottos: '格言', intros: '开场语' }[tabId] || '内容';
+    return { custom: '回复', pokes: '拍一拍', statuses: '状态', mottos: '格言', intros: '开场语', 'partner-moods': '情绪标签' }[tabId] || '内容';
 }
 
 function updateTabUI() {
@@ -2386,27 +3047,34 @@ function applyAvatarFrame(avatarContainer, frameSettings) {
 function setupAvatarFrameSettings() {
     const setupControlsFor = (type) => {
         const preview = document.getElementById(`${type}-frame-preview-2`);
-        const uploadBtn = document.getElementById(`${type}-frame-upload-btn-2`);
         const removeBtn = document.getElementById(`${type}-frame-remove-btn-2`);
-        const fileInput = document.getElementById(`${type}-frame-file-input-2`);
+        const avatarUploadBtn = document.getElementById(`${type}-appearance-avatar-btn`);
+        const avatarFileInput = document.getElementById(`${type}-appearance-avatar-file`);
         const sizeSlider = document.getElementById(`${type}-frame-size-2`);
         const sizeValue = document.getElementById(`${type}-frame-size-value-2`);
         const xSlider = document.getElementById(`${type}-frame-offset-x-2`);
         const xValue = document.getElementById(`${type}-frame-offset-x-value-2`);
         const ySlider = document.getElementById(`${type}-frame-offset-y-2`);
         const yValue = document.getElementById(`${type}-frame-offset-y-value-2`);
-        if (!preview || !uploadBtn || !sizeSlider) return;
+        if (!preview || !sizeSlider) return;
         const settingsKey = type === 'my' ? 'myAvatarFrame' : 'partnerAvatarFrame';
         const avatarContainer = type === 'my' ? DOMElements.me.avatarContainer : DOMElements.partner.avatarContainer;
         const avatarElement = type === 'my' ? DOMElements.me.avatar : DOMElements.partner.avatar;
         const updatePreview = () => {
             const bgLayer = preview.querySelector('.preview-bg-layer');
             const avatarImg = avatarElement ? avatarElement.querySelector('img') : null;
-            if (bgLayer) {
+            const sample = document.getElementById(`preview-${type}-avatar`);
+            for (const layer of [bgLayer, sample].filter(Boolean)) {
                 if (avatarImg && avatarImg.src && !avatarImg.src.endsWith('#') && avatarImg.src !== window.location.href) {
-                    bgLayer.innerHTML = `<img src="${avatarImg.src}" alt="avatar">`;
+                    const img = document.createElement('img');
+                    img.src = avatarImg.src;
+                    img.alt = '';
+                    if (layer === sample) img.style.cssText = 'width:100%;height:100%;object-fit:cover';
+                    layer.replaceChildren(img);
                 } else {
-                    bgLayer.innerHTML = `<i class="fas fa-user"></i>`;
+                    const icon = document.createElement('i');
+                    icon.className = 'fas fa-user';
+                    layer.replaceChildren(icon);
                 }
             }
             let oldFrame = preview.querySelector('.preview-frame');
@@ -2431,21 +3099,43 @@ function setupAvatarFrameSettings() {
             yValue.textContent = `${ySlider.value}px`;
             updatePreview();
         };
-        uploadBtn.addEventListener('click', () => fileInput.click());
-        fileInput.addEventListener('change', e => {
-            const file = e.target.files[0];
-            if (!file) return;
-            if (file.size > 1024 * 1024) { showNotification('头像框图片大小不能超过1MB', 'error'); return; }
-            const reader = new FileReader();
-            reader.onload = ev => {
-                if (!settings[settingsKey]) settings[settingsKey] = { size: 100, offsetX: 0, offsetY: 0 };
-                settings[settingsKey].src = ev.target.result;
-                applyAvatarFrame(avatarContainer, settings[settingsKey]);
-                updateControls(); throttledSaveData();
-            };
-            reader.readAsDataURL(file);
-        });
+        updateControls();
+        if (preview.dataset.frameControlsBound) return;
+        preview.dataset.frameControlsBound = '1';
 
+        const refreshChatAvatars = () => {
+            renderMessages(true);
+            if (window.XavierConversations?.isViewingAdditionalConversation()) {
+                window.XavierConversations.refreshTypingIndicator();
+            }
+            window.HomeShell?.refresh();
+        };
+        avatarUploadBtn?.addEventListener('click', () => avatarFileInput?.click());
+        avatarFileInput?.addEventListener('change', async event => {
+            const file = event.target.files[0];
+            event.target.value = '';
+            if (!file) return;
+            if (file.size > MAX_AVATAR_SIZE) {
+                showNotification('头像图片不能超过2MB', 'error');
+                return;
+            }
+            const session = SESSION_ID;
+            avatarUploadBtn.disabled = true;
+            try {
+                const src = await cropImageToSquare(file, 300);
+                if (session !== SESSION_ID) return;
+                updateAvatar(avatarElement, src);
+                updateControls();
+                refreshChatAvatars();
+                await saveData();
+                showNotification('头像已更新', 'success');
+            } catch (error) {
+                console.warn('头像更新失败', error);
+                showNotification('头像更新失败，请重试', 'error');
+            } finally {
+                avatarUploadBtn.disabled = false;
+            }
+        });
         const urlBtn = document.getElementById(`${type}-frame-url-btn-2`);
         if (urlBtn) {
             urlBtn.addEventListener('click', () => {
@@ -2457,7 +3147,9 @@ function setupAvatarFrameSettings() {
                     if (!settings[settingsKey]) settings[settingsKey] = { size: 100, offsetX: 0, offsetY: 0 };
                     settings[settingsKey].src = trimmed;
                     applyAvatarFrame(avatarContainer, settings[settingsKey]);
-                    updateControls(); throttledSaveData();
+                    updateControls();
+                    refreshChatAvatars();
+                    throttledSaveData();
                     showNotification('✓ 头像框已通过URL加载', 'success');
                 };
                 img.onerror = () => showNotification('URL无法加载图片，请检查链接', 'error');
@@ -2467,7 +3159,9 @@ function setupAvatarFrameSettings() {
         removeBtn.addEventListener('click', () => {
             settings[settingsKey] = null;
             applyAvatarFrame(avatarContainer, null);
-            updateControls(); throttledSaveData();
+            updateControls();
+            refreshChatAvatars();
+            throttledSaveData();
         });
         [sizeSlider, xSlider, ySlider].forEach(slider => {
             slider.addEventListener('input', () => {
@@ -2477,11 +3171,10 @@ function setupAvatarFrameSettings() {
                 settings[settingsKey].offsetY = parseInt(ySlider.value);
                 applyAvatarFrame(avatarContainer, settings[settingsKey]);
                 updateControls();
-                if (typeof renderMessages === 'function') renderMessages(true);
+                refreshChatAvatars();
             });
             slider.addEventListener('change', throttledSaveData);
         });
-        updateControls();
     };
     setupControlsFor('my');
     setupControlsFor('partner');

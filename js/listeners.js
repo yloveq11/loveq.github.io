@@ -6,22 +6,72 @@ function setupEventListeners() {
         initHeaderAndSettingsListeners();
         initDataManagementListeners();
         initNewFeatureListeners();
-        setupTutorialListeners();
         initMoodListeners();
         initDecisionModule(); 
         initAnniversaryModule(); 
         initThemeEditor(); 
         initThemeSchemes();
-        
-        initComboMenu(); 
+        initStickerUploadListeners();
+        initComboMenu();
+        enforceNoEditOnVoice();
         
     } catch (e) {
         console.error("事件绑定过程中发生错误:", e);
     }
 }
 
+// ═══════════════════════════════════════════════════════════════
+// 强制清理：语音消息里不允许有"编辑消息"铅笔
+// ═══════════════════════════════════════════════════════════════
+function enforceNoEditOnVoice() {
+    function stripEditBtn(wrapper) {
+        if (!wrapper || !wrapper.querySelector) return;
+        if (!wrapper.querySelector('.voice-bubble')) return;
+        wrapper.querySelectorAll('.meta-action-btn.edit-btn').forEach(b => b.remove());
+    }
+
+    function sweep(root) {
+        const scope = root && root.querySelectorAll ? root : document;
+        scope.querySelectorAll('.message-wrapper').forEach(stripEditBtn);
+    }
+
+    // 首次执行（DOM 可能还没渲染好，延迟一下）
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => setTimeout(sweep, 300));
+    } else {
+        setTimeout(sweep, 300);
+    }
+
+    // 持续监听：新出现的语音消息也自动清理
+    if (typeof MutationObserver !== 'undefined') {
+        const observer = new MutationObserver((mutations) => {
+            let hasNew = false;
+            for (const m of mutations) {
+                if (m.type === 'childList' && m.addedNodes && m.addedNodes.length) {
+                    for (const n of m.addedNodes) {
+                        if (n.nodeType !== 1) continue;
+                        if (n.classList && n.classList.contains('message-wrapper')) { hasNew = true; break; }
+                        if (n.querySelector && n.querySelector('.message-wrapper')) { hasNew = true; break; }
+                    }
+                }
+                if (hasNew) break;
+            }
+            if (hasNew) requestAnimationFrame(() => sweep());
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    // 兜底：每 1.5 秒扫一次（防止某些场景 MutationObserver 漏掉）
+    setInterval(sweep, 1500);
+
+    console.log('✅ 语音消息铅笔清理器已启动');
+}
+
 function initChatActionListeners() {
-            DOMElements.chatContainer.addEventListener('click', (e) => {
+            const chat = DOMElements.chatContainer;
+            const entrySelector = '.message-wrapper, .has-chat-entry-actions';
+            chat.addEventListener('click', (e) => {
+                const entry = e.target.closest(entrySelector);
 
                 if (isBatchFavoriteMode) {
                     const wrapper = e.target.closest('.message-wrapper');
@@ -65,18 +115,15 @@ function initChatActionListeners() {
                 }
 
                 const target = e.target.closest('.meta-action-btn');
-                if (!target) return;
-                
-                const wrapper = e.target.closest('.message-wrapper');
-                if (!wrapper) return; 
-                
-                const messageId = Number(wrapper.dataset.id);
-                const message = messages.find(m => m.id === messageId);
+                if (!target || !entry) return;
+                target.closest('.message-meta-actions')?.classList.remove('active');
+                const messageId = entry.dataset.id;
+                const message = messages.find(m => String(m.id) === messageId);
                 if (!message) return;
 
 if (target.classList.contains('delete-btn')) {
     if (confirm('确定要删除这条消息吗？')) {
-        const index = messages.findIndex(m => m.id === messageId);
+        const index = messages.indexOf(message);
         if (index > -1) {
             const savedScrollTop = DOMElements.chatContainer.scrollTop;
             messages.splice(index, 1); 
@@ -142,6 +189,10 @@ if (target.classList.contains('delete-btn')) {
         function initModalListeners() {
             const modals = document.querySelectorAll('.modal');
             modals.forEach(modal => {
+                // 跳过这三个模态框，不自动绑定取消关闭
+                if (modal.id === 'settings-modal' || modal.id === 'session-modal') {
+                    return;
+                }
                 const cancelBtns = modal.querySelectorAll('.modal-buttons .modal-btn-secondary');
                 cancelBtns.forEach(cancelBtn => {
                     if (!cancelBtn.getAttribute('onclick') && !cancelBtn.dataset.noAutoClose) {
@@ -164,20 +215,27 @@ if (target.classList.contains('delete-btn')) {
                 });
             }
 
+            const closeSettingsBtn = document.getElementById('cancel-settings');
+            if (closeSettingsBtn && !closeSettingsBtn._bound) {
+                closeSettingsBtn._bound = true;
+                closeSettingsBtn.addEventListener('click', () => {
+                    hideModal(DOMElements.settingsModal.modal);
+                });
+            }
+
             DOMElements.editModal.input.addEventListener('input', () => {
                 DOMElements.editModal.save.disabled = !DOMElements.editModal.input.value.trim();
             });
             DOMElements.pokeModal.save.addEventListener('click', () => {
-                let pokeText = DOMElements.pokeModal.input.value.trim() || `${settings.myName} 拍了拍 ${settings.partnerName}`;
+                const conversations = window.XavierConversations;
+                const target = conversations?.profile(conversations.openConversationId())?.name || settings.partnerName;
+                let pokeText = DOMElements.pokeModal.input.value.trim() || `${settings.myName} 拍了拍 ${target}`;
                 if (typeof window._sanitizePokeTextForDisplay === 'function') {
                     pokeText = window._sanitizePokeTextForDisplay(pokeText);
                 }
                 const pokeSaveChecked = document.getElementById('poke-save-to-library');
                 const shouldSaveToLibrary = pokeSaveChecked ? !!pokeSaveChecked.checked : false;
-                addMessage({
-                    id: Date.now(), text: _formatPokeText(pokeText), timestamp: new Date(), type: 'system'
-                });
-                if (typeof playSound === 'function') playSound('poke');
+                sendPokeAction(pokeText);
 
                 if (shouldSaveToLibrary) {
                     try {
@@ -194,9 +252,6 @@ if (target.classList.contains('delete-btn')) {
                 }
                 hideModal(DOMElements.pokeModal.modal);
                 DOMElements.pokeModal.input.value = '';
-                const delayRange = settings.replyDelayMax - settings.replyDelayMin;
-                const randomDelay = settings.replyDelayMin + Math.random() * delayRange;
-                setTimeout(simulateReply, randomDelay);
             });
 
 
@@ -242,11 +297,23 @@ if (target.classList.contains('delete-btn')) {
                         isPartner ? settings.partnerName = newName: settings.myName = newName;
                         throttledSaveData();
                         updateUI();
+                        renderMessages(true);
                         showNotification('昵称已更新', 'success');
                     }
                     hideModal(modal.modal);
                 };
             };
+
+            document.querySelectorAll('#cs-panel-names [data-rename]').forEach(button => {
+                button.addEventListener('click', () => openNameModal(button.dataset.rename === 'partner'));
+            });
+            DOMElements.editModal.cancel.addEventListener('click', () => hideModal(DOMElements.editModal.modal));
+            DOMElements.editModal.input.addEventListener('keydown', event => {
+                if (event.key === 'Enter' && !event.isComposing && !DOMElements.editModal.save.disabled) {
+                    event.preventDefault();
+                    DOMElements.editModal.save.click();
+                }
+            });
 
             const openAvatarModal = (isPartner) => {
                 const modal = DOMElements.avatarModal;
@@ -299,7 +366,6 @@ if (target.classList.contains('delete-btn')) {
                     uploadBtn.classList.remove('active');
                     urlInput.focus();
                 });
-
 
 fileInput.addEventListener('change', function(e) {
     const file = e.target.files[0];
@@ -360,6 +426,8 @@ fileInput.addEventListener('change', function(e) {
                     () => {
                         if (currentAvatarData) {
                             updateAvatar(isPartner ? DOMElements.partner.avatar: DOMElements.me.avatar, currentAvatarData);
+                            renderMessages(true);
+                            window.HomeShell?.refresh();
                             throttledSaveData();
                             showNotification('头像已更新', 'success');
                             hideModal(modal.modal);
@@ -408,9 +476,6 @@ fileInput.addEventListener('change', function(e) {
             DOMElements.settingsModal.settingsBtn.addEventListener('click', () => {
                 showModal(DOMElements.settingsModal.modal);
             });
-            DOMElements.favoritesModal.favoritesBtn.addEventListener('click', () => {
-                showModal(document.getElementById('group-chat-modal'));
-            });
 
 
 window.setReadReceiptStyle = function(style) {
@@ -427,23 +492,37 @@ window.setReadReceiptStyle = function(style) {
 const _chatSettingsEl = document.getElementById('chat-settings');
 if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
     hideModal(DOMElements.settingsModal.modal);
+
+const _miEl = document.querySelector('#music-invite-toggle');
+if (_miEl) _miEl.classList.toggle('active', settings.musicInviteEnabled !== false);
+const anytimeToggle = document.getElementById('anytime-invite-toggle');
+if (anytimeToggle) {
+    const on = settings.anytimeInvitesEnabled === true;
+    anytimeToggle.classList.toggle('active', on);
+    anytimeToggle.setAttribute('aria-checked', String(on));
+    window.AnytimeInvites?.settingChanged();
+}
+
     
     const toggleSyncMap = {
         '#reply-toggle': { prop: 'replyEnabled', name: '引用回复' },
         '#sound-toggle': { prop: 'soundEnabled', name: '音效' },
         '#read-receipts-toggle': { prop: 'readReceiptsEnabled', name: '已读回执' },
         '#typing-indicator-toggle': { prop: 'typingIndicatorEnabled', name: '正在输入' },
+        '#chat-block-toggle': { prop: 'chatBlockEnabled', name: '拉黑功能' },
         '#read-no-reply-toggle': { prop: 'allowReadNoReply', name: '已读不回' },
-        '#emoji-mix-toggle': { prop: 'emojiMixEnabled', name: '表情消息' }
+        '#emoji-mix-toggle': { prop: 'emojiMixEnabled', name: '表情消息' },
+        '#chat-reactions-toggle': { prop: 'chatReactionsEnabled', name: '贴表情' }
     };
     for (const [selector, { prop }] of Object.entries(toggleSyncMap)) {
         const el = document.querySelector(selector);
-        const val = prop === 'emojiMixEnabled' ? (settings[prop] !== false) : !!settings[prop];
+        const val = ['emojiMixEnabled', 'chatReactionsEnabled'].includes(prop) ? settings[prop] !== false : !!settings[prop];
         if (el) el.classList.toggle('active', val);
+        if (el?.getAttribute('role') === 'switch') el.setAttribute('aria-checked', String(val));
     }
     const svSlider = document.getElementById('sound-volume-slider');
     const svVal = document.getElementById('sound-volume-value');
-    if (svSlider) { svSlider.value = Math.round((settings.soundVolume || 0.15) * 100); if (svVal) svVal.textContent = svSlider.value + '%'; }
+    if (svSlider) { svSlider.value = Math.round((settings.soundVolume ?? 0.15) * 100); if (svVal) svVal.textContent = svSlider.value + '%'; }
     const legacyCustom = (settings.customSoundUrl || '').trim();
 
     const setSelect = (id, val) => {
@@ -464,6 +543,8 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
             el.value = val || '';
         }
     };
+
+    setSoundUrlInput('custom-sound-url-input', legacyCustom);
 
     setSelect('sound-my-send-preset', settings.mySendSoundPreset || 'tone_low');
     setSoundUrlInput('sound-my-send-custom-url', (settings.mySendCustomSoundUrl || '').trim() || legacyCustom);
@@ -502,7 +583,13 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
 
             const _dataSettingsEl = document.getElementById('data-settings');
             if (_dataSettingsEl) _dataSettingsEl.addEventListener('click', () => {
-                hideModal(DOMElements.settingsModal.modal);
+                // 🔥 强制隐藏设置模态框（绕过拦截器，确保它能关掉）
+                const settingsModal = DOMElements.settingsModal.modal;
+                if (settingsModal) {
+                    settingsModal.style.display = 'none';
+                    settingsModal.classList.add('hidden');
+                }
+                // 打开数据管理模态框
                 showModal(DOMElements.dataModal.modal);
                 (async function calcDmStorage() {
                     try {
@@ -518,12 +605,19 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
                             else settingsSize += bytes;
                         }
                         const fmt = b => b > 1048576 ? (b/1048576).toFixed(1)+'MB' : b > 1024 ? (b/1024).toFixed(0)+'KB' : b+'B';
-                        const MAX = 5 * 1024 * 1024;
-                        const pct = Math.min(100, Math.round(total / MAX * 100));
+                        // 数据实际存放在 IndexedDB，上限由浏览器给，不再是早期写死的 5 MB
+                        let quota = 0;
+                        try {
+                            const est = await navigator.storage?.estimate?.();
+                            quota = (est && est.quota) ? est.quota : 0;
+                        } catch (e) {}
+                        if (!quota) quota = 512 * 1024 * 1024;
+                        const quotaText = quota >= 1073741824 ? (quota/1073741824).toFixed(1)+'GB' : Math.round(quota/1048576)+'MB';
+                        const pct = Math.min(100, Math.round(total / quota * 100));
                         const barEl = document.getElementById('dm-storage-bar');
                         const totalEl = document.getElementById('dm-storage-total');
                         if (barEl) barEl.style.width = pct + '%';
-                        if (totalEl) totalEl.textContent = fmt(total);
+                        if (totalEl) totalEl.textContent = fmt(total) + ' / ' + quotaText;
                         const msgsEl = document.getElementById('dm-stat-msgs');
                         const setEl = document.getElementById('dm-stat-settings');
                         const medEl = document.getElementById('dm-stat-media');
@@ -576,54 +670,33 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
             });
 
             const fontUrlInput = document.getElementById('custom-font-url');
-            const applyFontBtn = document.getElementById('apply-font-btn');
-            
-            if (fontUrlInput) fontUrlInput.value = settings.customFontUrl || "";
+            if (fontUrlInput) fontUrlInput.value = settings.customFontUrl || '';
 
-            if (applyFontBtn) {
-                applyFontBtn.addEventListener('click', () => {
-                    const url = fontUrlInput.value.trim();
-                    settings.customFontUrl = url;
-                    
-                    showNotification('正在尝试加载字体...', 'info', 1000);
-                    applyCustomFont(url).then(() => {
-                        throttledSaveData();
-                        if(url) showNotification('字体已应用', 'success');
-                        else showNotification('已恢复默认字体', 'success');
-                    });
-                });
+            async function saveFontPreference(url, fallback, successMessage) {
+                if (url) showNotification('正在尝试加载字体…', 'info', 1000);
+                if (!await applyCustomFont(url, fallback)) return;
+                if (!url && fontUrlInput) fontUrlInput.value = '';
+                renderMessages(true);
+                try {
+                    await saveData();
+                    showNotification(successMessage, 'success');
+                } catch (error) {
+                    console.error('字体设置保存失败:', error);
+                    showNotification('字体设置保存失败，请重试', 'error');
+                }
             }
 
-            
-            const followSystemBtn = document.getElementById('follow-system-font-btn');
-            if (followSystemBtn) {
-                followSystemBtn.addEventListener('click', () => {
-                    
-                    const systemFontStack = 'system-ui, -apple-system, sans-serif';
-                    
-                    
-                    if (fontUrlInput) fontUrlInput.value = "";
-                    
-                    
-                    settings.customFontUrl = "";
-                    
-                    
-                    settings.messageFontFamily = systemFontStack;
-                    
-                    
-                    document.documentElement.style.setProperty('--font-family', systemFontStack);
-                    document.documentElement.style.setProperty('--message-font-family', systemFontStack);
-                    
-                    
-                    throttledSaveData();
-                    
-                    
-                    renderMessages(true);
-                    
-                    showNotification('已应用跟随系统字体', 'success');
-                });
-            }
-            
+            document.getElementById('apply-font-btn')?.addEventListener('click', () => {
+                const url = fontUrlInput?.value.trim() || '';
+                saveFontPreference(url, DEFAULT_MESSAGE_FONT_FAMILY, url ? '字体已应用' : '已恢复默认字体');
+            });
+            document.getElementById('reset-font-btn')?.addEventListener('click', () => {
+                saveFontPreference('', DEFAULT_MESSAGE_FONT_FAMILY, '已恢复默认字体');
+            });
+            document.getElementById('follow-system-font-btn')?.addEventListener('click', () => {
+                saveFontPreference('', SYSTEM_MESSAGE_FONT_FAMILY, '已应用跟随系统字体');
+            });
+
             const cssTextarea = document.getElementById('custom-bubble-css');
             const applyCssBtn = document.getElementById('apply-css-btn');
             const resetCssBtn = document.getElementById('reset-css-btn');
@@ -729,6 +802,7 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
             });
 
             fontSizeSlider.addEventListener('change', throttledSaveData);
+            window.ChatMediaSize?.mount(() => settings, throttledSaveData);
 
             const avatarToggle = document.getElementById('in-chat-avatar-toggle-2');
             const avatarSizeControl = document.getElementById('in-chat-avatar-size-control-2');
@@ -978,8 +1052,11 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
                     updateAvatarPreview(shape);
                     renderMessages(true);
                     throttledSaveData();
-                });
-            });
+                            if (window.moments && typeof window.moments.reloadAvatarSettings === 'function') {
+                                window.moments.reloadAvatarSettings();
+                            }
+                        });
+                    });
             const cornerSlider = document.getElementById('avatar-corner-radius-slider-2');
             const cornerVal = document.getElementById('avatar-corner-radius-value-2');
             if (cornerSlider) {
@@ -989,12 +1066,16 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
                     const r = cornerSlider.value;
                     if (cornerVal) cornerVal.textContent = r + 'px';
                     document.documentElement.style.setProperty('--avatar-corner-radius', r + 'px');
+                    settings.avatarCornerRadius = r;   // ← 提前写进 settings，朋友圈能立刻读到
                     updateAvatarPreview(settings.myAvatarShape || 'circle', parseInt(r));
                     renderMessages(true);
                 });
                 cornerSlider.addEventListener('change', () => {
                     settings.avatarCornerRadius = cornerSlider.value;
                     throttledSaveData();
+                    if (window.moments && typeof window.moments.reloadAvatarSettings === 'function') {
+                        window.moments.reloadAvatarSettings();
+                    }
                 });
             }
             updateAvatarShapeBtns();
@@ -1047,6 +1128,66 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
             });
             maxDelaySlider.addEventListener('change', throttledSaveData);
 
+            document.getElementById('anytime-invite-toggle')?.addEventListener('click', event => {
+                const on = settings.anytimeInvitesEnabled !== true;
+                settings.anytimeInvitesEnabled = on;
+                event.currentTarget.classList.toggle('active', on);
+                event.currentTarget.setAttribute('aria-checked', String(on));
+                throttledSaveData();
+                window.AnytimeInvites?.settingChanged();
+            });
+
+            // ═══ 一起听邀请开关 ═══
+            (function initMusicInviteSetting() {
+                const t = document.getElementById('music-invite-toggle');
+                if (!t || t._bound) return;
+                t._bound = true;
+                const _init = settings.musicInviteEnabled !== false;  // 默认开启
+                t.classList.toggle('active', _init);
+
+                t.addEventListener('click', () => {
+                    settings.musicInviteEnabled = !(settings.musicInviteEnabled !== false);
+                    const nowOn = settings.musicInviteEnabled !== false;
+                    t.classList.toggle('active', nowOn);
+                    throttledSaveData();
+                    showNotification(`一起听邀请已${nowOn ? '开启' : '关闭'}`, 'success');
+                });
+            })();
+
+            // ═══ 语音消息设置 ═══
+            (function initVoiceMessageSettings() {
+                const vmToggle = document.getElementById('voice-message-toggle');
+                const vmChanceRow = document.getElementById('voice-message-chance-row');
+                const vcSlider = document.getElementById('voice-chance-slider');
+                const vcVal = document.getElementById('voice-chance-value');
+
+                if (vmToggle) {
+                    const _initVal = settings.voiceMessageEnabled !== false;  // 默认开启
+                    vmToggle.classList.toggle('active', _initVal);
+                    if (vmChanceRow) vmChanceRow.style.display = _initVal ? 'block' : 'none';
+
+                    vmToggle.addEventListener('click', () => {
+                        settings.voiceMessageEnabled = !(settings.voiceMessageEnabled !== false);
+                        const nowOn = settings.voiceMessageEnabled !== false;
+                        vmToggle.classList.toggle('active', nowOn);
+                        if (vmChanceRow) vmChanceRow.style.display = nowOn ? 'block' : 'none';
+                        throttledSaveData();
+                        showNotification(`语音消息已${nowOn ? '开启' : '关闭'}`, 'success');
+                    });
+                }
+
+                if (vcSlider) {
+                    const cur = (typeof settings.voiceMessageChance === 'number') ? settings.voiceMessageChance : 15;
+                    vcSlider.value = cur;
+                    if (vcVal) vcVal.textContent = cur + '%';
+                    vcSlider.addEventListener('input', (e) => {
+                        settings.voiceMessageChance = parseInt(e.target.value, 10);
+                        if (vcVal) vcVal.textContent = vcSlider.value + '%';
+                    });
+                    vcSlider.addEventListener('change', throttledSaveData);
+                }
+            })();
+
             const settingToggles = {
                 '#reply-toggle': {
                     prop: 'replyEnabled', name: '引用回复'
@@ -1059,8 +1200,10 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
                 },
                 '#typing-indicator-toggle': {
                     prop: 'typingIndicatorEnabled', name: '正在输入'},
+                    '#chat-block-toggle': { prop: 'chatBlockEnabled', name: '拉黑功能' },
                     '#read-no-reply-toggle': { prop: 'allowReadNoReply', name: '已读不回' },
-                    '#emoji-mix-toggle': { prop: 'emojiMixEnabled', name: '表情混入消息' }
+                    '#emoji-mix-toggle': { prop: 'emojiMixEnabled', name: '表情混入消息' },
+                    '#chat-reactions-toggle': { prop: 'chatReactionsEnabled', name: '贴表情' }
 };
 
             for (const [selector, {
@@ -1069,11 +1212,12 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
                 const element = document.querySelector(selector);
                 if (!element) continue;
 
-                const _initVal = prop === 'emojiMixEnabled' ? (settings[prop] !== false) : !!settings[prop];
+                const _initVal = ['emojiMixEnabled', 'chatReactionsEnabled'].includes(prop) ? settings[prop] !== false : !!settings[prop];
                 element.classList.toggle('active', _initVal);
+                if (element.getAttribute('role') === 'switch') element.setAttribute('aria-checked', String(_initVal));
 
                 element.addEventListener('click', () => {
-                    if (prop === 'emojiMixEnabled' && settings[prop] === undefined) settings[prop] = true;
+                    if (['emojiMixEnabled', 'chatReactionsEnabled'].includes(prop) && settings[prop] === undefined) settings[prop] = true;
                     settings[prop] = !settings[prop];
                     throttledSaveData();
                     updateUI();
@@ -1086,7 +1230,7 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
             const soundVolSlider = document.getElementById('sound-volume-slider');
             const soundVolVal = document.getElementById('sound-volume-value');
             if (soundVolSlider) {
-                soundVolSlider.value = Math.round((settings.soundVolume || 0.15) * 100);
+                soundVolSlider.value = Math.round((settings.soundVolume ?? 0.15) * 100);
                 if (soundVolVal) soundVolVal.textContent = soundVolSlider.value + '%';
                 soundVolSlider.addEventListener('input', (e) => {
                     settings.soundVolume = parseInt(e.target.value) / 100;
@@ -1123,6 +1267,8 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
                 });
             };
 
+            bindCustomUrlInput('custom-sound-url-input', 'customSoundUrl');
+            document.getElementById('test-sound-btn')?.addEventListener('click', () => playSound('message'));
             bindCustomUrlInput('sound-my-send-custom-url', 'mySendCustomSoundUrl');
             bindCustomUrlInput('sound-partner-message-custom-url', 'partnerMessageCustomSoundUrl');
             bindCustomUrlInput('sound-my-poke-custom-url', 'myPokeCustomSoundUrl');
@@ -1247,6 +1393,7 @@ if (_chatSettingsEl) _chatSettingsEl.addEventListener('click', () => {
                         renderBackgroundGallery();
                         applyBackground(base64);
                         localforage.setItem(getStorageKey('chatBackground'), base64);
+                        window.XavierConversations?.defaultBackgroundChanged(base64);
                         showNotification('新背景已添加并应用', 'success');
                     };
                     reader.readAsDataURL(file);
@@ -1312,6 +1459,7 @@ autoSendSlider.addEventListener('change', () => {
                     switchFLTab('fortune');
                     showModal(document.getElementById('fortune-lenormand-modal'));
                 });
+
             }
 
             const _closeLenormandEl = document.getElementById('close-lenormand');
@@ -1335,10 +1483,19 @@ autoSendSlider.addEventListener('change', () => {
             showModal(document.getElementById('envelope-modal'));
         });
     }
+    const qaEntryBtn = document.getElementById('qa-function');
+    if (qaEntryBtn && !qaEntryBtn._qaBound) {
+        qaEntryBtn._qaBound = true;
+        qaEntryBtn.addEventListener('click', async () => {
+            hideModal(DOMElements.advancedModal.modal);
+            if (typeof window.openQaModal === 'function') await window.openQaModal();
+        });
+    }
+    
     const galleryBanner = document.getElementById('gallery-banner-entry');
     if (galleryBanner) {
         galleryBanner.addEventListener('click', () => {
-            window.open('https://gallery-cf.milk-gallery.workers.dev/', '_blank');
+            window.open('https://aielin17.github.io/-/', '_blank');
         });
         galleryBanner.addEventListener('mousedown', () => { galleryBanner.style.transform = 'scale(0.97)'; });
         galleryBanner.addEventListener('mouseup', () => { galleryBanner.style.transform = 'scale(1)'; });
@@ -1362,7 +1519,8 @@ if (_cancelEnvEl) _cancelEnvEl.addEventListener('click', () => {
             const _batchFavEl = document.getElementById('batch-favorite-function');
             if (_batchFavEl) _batchFavEl.addEventListener('click', () => {
                 hideModal(DOMElements.favoritesModal.modal);
-                toggleBatchFavoriteMode();
+                window.XavierConversations?.openNative();
+                if (!isBatchFavoriteMode) toggleBatchFavoriteMode();
             });
 
             initReplyLibraryListeners();
@@ -1377,8 +1535,8 @@ if (_cancelEnvEl) _cancelEnvEl.addEventListener('click', () => {
             const _statsFuncEl = document.getElementById('stats-function');
             if (_statsFuncEl) _statsFuncEl.addEventListener('click', () => {
                 hideModal(DOMElements.advancedModal.modal);
-                renderStatsContent();
                 showModal(DOMElements.statsModal.modal);
+                window.XavierConversations.mountStatsRolePicker();
             });
 
             const coinFunctionBtn = document.getElementById('coin-function');
@@ -1388,45 +1546,33 @@ if (_cancelEnvEl) _cancelEnvEl.addEventListener('click', () => {
                     handleCoinToss();
                 });
             }
-            const musicToggle = document.getElementById('music-player-toggle');
-            musicToggle.addEventListener('click', () => {
-                settings.musicPlayerEnabled = !settings.musicPlayerEnabled;
-                throttledSaveData();
-
-                const player = document.getElementById('player');
-                if (settings.musicPlayerEnabled) {
-                    player.classList.add('visible');
-                    showNotification('音乐播放器已开启', 'success');
-                } else {
-                    player.classList.remove('visible');
-                    document.getElementById('playlist').classList.remove('active');
-                    const audio = document.getElementById('audio');
-                    if (audio) audio.pause();
-                    showNotification('音乐播放器已关闭', 'info');
-                }
+            document.getElementById('music-player-toggle').addEventListener('click', () => {
                 hideModal(DOMElements.advancedModal.modal);
+                window.MusicPlayer.open();
             });
-        }
-    const annToggleBtn = document.getElementById('ann-toggle-btn');
-    const annFormWrapper = document.getElementById('ann-form-wrapper');
 
-    if (annToggleBtn && annFormWrapper) {
-        annToggleBtn.addEventListener('click', () => {
-            const isActive = annFormWrapper.classList.contains('active');
-            
-            if (isActive) {
-                annFormWrapper.classList.remove('active');
-                annToggleBtn.classList.remove('active');
-            } else {
-                annFormWrapper.classList.add('active');
-                annToggleBtn.classList.add('active');
-                
-                setTimeout(() => {
-                    annFormWrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                }, 300);
-            }
-        });
-    }
+               const annToggleBtn = document.getElementById('ann-toggle-btn');
+               const annFormWrapper = document.getElementById('ann-form-wrapper');
+
+               if (annToggleBtn && annFormWrapper) {
+                   annToggleBtn.addEventListener('click', () => {
+                       const isActive = annFormWrapper.classList.contains('active');
+                       if (isActive) {
+                           annFormWrapper.classList.remove('active');
+                           annToggleBtn.classList.remove('active');
+                       } else {
+                           annFormWrapper.classList.add('active');
+                           annToggleBtn.classList.add('active');
+                           setTimeout(() => {
+                               annFormWrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                           }, 300);
+                       }
+                   });
+               }
+
+               // 月经记录功能
+               initPeriodListeners();
+           }  
 
         function getBubbleStyleName(style) {
             const names = {
@@ -1443,21 +1589,6 @@ if (_cancelEnvEl) _cancelEnvEl.addEventListener('click', () => {
 
             const _clearStorageEl = document.getElementById('clear-storage');
             if (_clearStorageEl) _clearStorageEl.addEventListener('click', clearAllAppData);
-            const creditsBtn = document.getElementById('open-credits-btn');
-            if (creditsBtn) {
-                creditsBtn.addEventListener('click', () => {
-
-                    hideModal(DOMElements.dataModal.modal);
-
-
-                    const disclaimerModal = document.getElementById('disclaimer-modal');
-
-
-                    if (disclaimerModal) {
-                        showModal(disclaimerModal);
-                    }
-                });
-            }
 
         }
 
@@ -1531,762 +1662,73 @@ if (sessionId === currentSessionId) {
             }
         });
 
+        let temporaryMusicFloat = false;
+        function syncFloatingMusicPlayer() {
+            document.getElementById('player').classList.toggle('visible', settings.musicPlayerEnabled || temporaryMusicFloat);
+        }
+        function setFloatingMusicPlayer(enabled) {
+            settings.musicPlayerEnabled = enabled;
+            temporaryMusicFloat = false;
+            syncFloatingMusicPlayer();
+            throttledSaveData();
+        }
+        function showChatMusicPlayer() {
+            temporaryMusicFloat = !settings.musicPlayerEnabled;
+            document.getElementById('player').classList.remove('collapsed');
+            syncFloatingMusicPlayer();
+        }
+
         const initMusicPlayer = async () => {
     const latestSystemSongs = [
   {
-    "title": "ANSWER",
-    "sub": "들리니 I'm callin' you",
-    "url": "https://files.catbox.moe/hzpr94.mp3"
+    "title": "情话",
+    "sub": "太多的情话，藏在我心里已经装不下",
+    "url": "https://music.163.com/song/media/outer/url?id=491787693.mp3"
   },
   {
-    "title": "All I Have Is Love",
-    "sub": "Feel the beating of my heart",
-    "url": "http://music.163.com/song/media/outer/url?id=1940368.mp3"
+    "title": "爱，存在",
+    "sub": "我要的爱，只在你身上存在",
+    "url": "https://music.163.com/song/media/outer/url?id=864647494.mp3"
   },
   {
-    "title": "第三个吻痕",
-    "sub": "非要做 贪心的坏人",
-    "url": "https://img.heliar.top/file/1773902740144_下载您的文件_—_Convertio_1425997963.mp3"
+    "title": "I Still Want Your Love",
+    "sub": "只你一个，我心意便满足",
+    "url": "https://music.163.com/song/media/outer/url?id=1979192239.mp3"
   },
   {
-    "title": "小半",
-    "sub": "我的心借了你的光是明是暗",
-    "url": "https://img.heliar.top/file/1772964128402_陈粒_-_小半.mp3"
+    "title": "和你",
+    "sub": "陪你到下个世纪，那是多么的幸运",
+    "url": "https://music.163.com/song/media/outer/url?id=420401511.mp3"
   },
   {
-    "title": "当你",
-    "sub": "好喜欢你 知不知道",
-    "url": "https://img.heliar.top/file/1772964503074_林俊杰_-_当你.mp3"
+    "title": "纠缠",
+    "sub": "我只想和你纠缠",
+    "url": "https://music.163.com/song/media/outer/url?id=477930622.mp3"
   },
   {
-    "title": "恶作剧",
-    "sub": "我想我会开始想念你",
-    "url": "https://img.heliar.top/file/1772965264360_林依晨_-_恶作剧.mp3"
-  },
-  {
-    "title": "孤单北半球",
-    "sub": "想念不会偷懒 我的梦通通给你保管",
-    "url": "https://img.heliar.top/file/1772963472128_林依晨_-_孤单北半球.mp3"
-  },
-  {
-    "title": "_Dear_D__",
-    "sub": "好想好想在一起",
-    "url": "https://img.heliar.top/file/1772970137585_项睿娴_-_Dear_D__亲爱的告诉你_.mp3"
-  },
-  {
-    "title": "初雪",
-    "sub": "바보 같은 난 아무 말 못해",
-    "url": "https://img.heliar.top/file/1773547905373_%EC%B2%AB_%EB%88%88__%E5%88%9D%E9%9B%AA_.m4a"
-  },
-  {
-    "title": "My Love Mine All Mine",
-    "sub": "But my love mine all mine",
-    "url": "https://img.heliar.top/file/1773547910084_My_Love_Mine_All_Mine.m4a"
-  },
-  {
-    "title": "Solitude",
-    "sub": "Can't you be here accompany my solitude Baby",
-    "url": "https://img.heliar.top/file/1773547910130_solitude.m4a"
-  },
-  {
-    "title": "恋人",
-    "sub": "回忆里充满着罗曼蒂克的幻想",
-    "url": "https://img.heliar.top/file/1773544800453_%E6%81%8B%E4%BA%BA.m4a"
-  },
-  {
-    "title": "First Snow",
-    "sub": "君だけが好きで ずっ好きで",
-    "url": "https://img.heliar.top/file/1773543103115_first_snow.mp3.m4a"
-  },
-  {
-    "title": "我走以后",
-    "sub": "----",
-    "url": "http://music.163.com/song/media/outer/url?id=3347121761.mp3"
-  },
-  {
-    "title": "偏爱",
-    "sub": "等你的依赖 对你的偏爱",
-    "url": "https://music.163.com/song/media/outer/url?id=5238992.mp3"
-  },
-  {
-    "title": "A Faint Glow Of Life",
-    "sub": "你让我振作起来使我的世界熠熠生辉",
-    "url": "https://music.163.com/song/media/outer/url?id=2065544118.mp3"
-  },
-  {
-    "title": "MoNo",
-    "sub": "----",
-    "url": "https://music.163.com/song/media/outer/url?id=1845553824.mp3"
-  },
-  {
-    "title": "Half Blood Angel",
-    "sub": "我存在的意义难道是 在这糟糕的世界腐烂",
-    "url": "https://music.163.com/song/media/outer/url?id=2635248857.mp3"
-  },
-  {
-    "title": "红颜",
-    "sub": "这一世英名我不要 只求换来红颜一笑",
-    "url": "https://img.heliar.top/file/1772752066038_红颜.mp3"
-  },
-  {
-    "title": "永远永远",
-    "sub": "你爱过我就已足够 就算到了最后爱已搁浅",
-    "url": "https://files.catbox.moe/2lcm70.mp3"
-  },
-  {
-    "title": "虚拟",
-    "sub": "你是我朝夕相伴触手可及的虚拟",
-    "url": "https://files.catbox.moe/6s65mp.mp3"
-  },
-  {
-    "title": "多远都要在一起",
-    "sub": "爱能克服远距离",
-    "url": "https://files.catbox.moe/06k9ra.mp3"
-  },
-  {
-    "title": "永不失联的爱",
-    "sub": "这一辈子都不想失联的爱",
-    "url": "https://files.catbox.moe/uvucav.mp3"
-  },
-  {
-    "title": "稳稳的幸福",
-    "sub": "这是我想要的幸福",
-    "url": "https://files.catbox.moe/inb22a.mp3"
-  },
-  {
-    "title": "有我呢",
-    "sub": "我会让你习惯 多一个人陪伴",
-    "url": "https://files.catbox.moe/hrazjt"
-  },
-  {
-    "title": "一千零一夜",
-    "sub": "梦里能到达的地方啊 有一天脚步也能到达",
-    "url": "https://files.catbox.moe/syfuon.mp3"
-  },
-  {
-    "title": "月亮与六便士",
-    "sub": "我的世界由你建立 因你崩塌",
-    "url": "https://files.catbox.moe/98quqc.mp3"
-  },
-  {
-    "title": "次元恋人",
-    "sub": "约好了隔着次元也吻住泪眼",
-    "url": "https://files.catbox.moe/5u5dy0.mp3"
-  },
-  {
-    "title": "阳光下的星星",
-    "sub": "如果爱上你只是一个梦境",
-    "url": "https://files.catbox.moe/dxgqsk.mp3"
-  },
-  {
-    "title": "周边",
-    "sub": "灵魂里空缺的那段",
-    "url": "https://files.catbox.moe/a7k5wd.mp3"
-  },
-  {
-    "title": "恋爱ing",
-    "sub": "让我重新认识L O V E",
-    "url": "https://files.catbox.moe/94slcd.mp3"
-  },
-  {
-    "title": "一点一滴",
-    "sub": "你让爱一点一滴汇成河",
-    "url": "https://files.catbox.moe/958qzg.mp3"
-  },
-  {
-    "title": "关键词",
-    "sub": "让我见识爱情可以慷慨又自私",
-    "url": "https://files.catbox.moe/9yl5ic.mp3"
-  },
-  {
-    "title": "想见你想见你想见你",
-    "sub": "穿越了千个万个时间线里人海里相依",
-    "url": "https://files.catbox.moe/co58d7.mp3"
-  },
-  {
-    "title": "star crossing night",
-    "sub": "这里没有你",
-    "url": "https://files.catbox.moe/i3f86b.mp3"
-  },
-  {
-    "title": "sea temple",
-    "sub": "If we have each other",
-    "url": "https://files.catbox.moe/c57gxs.mp3"
-  },
-  {
-    "title": "我想要占据你",
-    "sub": "占据你的⼀切且无可厚非",
-    "url": "https://files.catbox.moe/1fp6eg.mp3"
-  },
-  {
-    "title": "特别的人",
-    "sub": "我们是对方特别的人",
-    "url": "https://files.catbox.moe/a0n0l7.mp3"
-  },
-  {
-    "title": "麦恩莉",
-    "sub": "在广阔寂寞漩涡解脱",
-    "url": "https://files.catbox.moe/2inae2.mp3"
-  },
-  {
-    "title": "会呼吸的痛",
-    "sub": "想念是会呼吸的痛",
-    "url": "https://files.catbox.moe/0uhmxr.mp3"
-  },
-  {
-    "title": "一生的爱",
-    "sub": "我只想要给你我一生的爱",
-    "url": "https://files.catbox.moe/f0e93c.mp3"
-  },
-  {
-    "title": "身骑白马",
-    "sub": "追赶要我爱的不保留",
-    "url": "https://files.catbox.moe/iywfe2.mp3"
-  },
-  {
-    "title": "爱情讯息",
-    "sub": "想念变成空气在叹息",
-    "url": "https://files.catbox.moe/4dl0t2.mp3"
-  },
-  {
-    "title": "你在 不在",
-    "sub": "你在我心里面 陪我失眠",
-    "url": "https://files.catbox.moe/povyqa.mp3"
-  },
-  {
-    "title": "你是我的风景",
-    "sub": "爱让悬崖变平地",
-    "url": "https://files.catbox.moe/fnwtf8.mp3"
-  },
-  {
-    "title": "life with u",
-    "sub": "Now I know that you're the one",
-    "url": "https://files.catbox.moe/zqfxvd.mp3"
-  },
-  {
-    "title": "勾指起誓",
-    "sub": "你是理所当然的奇迹",
-    "url": "https://files.catbox.moe/4spgo5.mp3"
-  },
-  {
-    "title": "牵一半",
-    "sub": "你的存在是我唯一依赖",
-    "url": "https://files.catbox.moe/bk21gu.mp3"
-  },
-  {
-    "title": "rove",
-    "sub": "Oh we are in the War of Love on Rove",
-    "url": "https://files.catbox.moe/sfwsuk.mp3"
-  },
-  {
-    "title": "唯一",
-    "sub": "我真的爱你 句句不轻易",
-    "url": "https://files.catbox.moe/69g4fe.mp3"
-  },
-  {
-    "title": "致爱 Your Song",
-    "sub": "我只想每个落日 身边都有你",
-    "url": "https://files.catbox.moe/01bmnf.mp3"
-  },
-  {
-    "title": "一首想不通的古风",
-    "sub": "画地为牢 画命为符 铸成下一世坚守",
-    "url": "https://files.catbox.moe/9b4lh7.mp3"
-  },
-  {
-    "title": "茉莉雨",
-    "sub": "琴声里愁几许关于你",
-    "url": "https://files.catbox.moe/7ml83u.mp3"
-  },
-  {
-    "title": "怎么唱情歌",
-    "sub": "海 变的苦涩 灼伤一片温柔",
-    "url": "https://files.catbox.moe/isqax9.mp3"
-  },
-  {
-    "title": "岸边客",
-    "sub": "你回来我心未改 你不在我还等待",
-    "url": "https://files.catbox.moe/9oud6s.mp3"
+    "title": "gamble",
+    "sub": "我会一直在，我保证",
+    "url": "https://music.163.com/song/media/outer/url?id=1842902461.mp3"
   },
   {
     "title": "江南雪",
-    "sub": "相思再无药解 从此万般风月都是我心结",
-    "url": "https://files.catbox.moe/hhjwek.mp3"
+    "sub": "只一眼我便沦陷，沦陷在你的眉间",
+    "url": "https://music.163.com/song/media/outer/url?id=2161991028.mp3"
   },
   {
-    "title": "不死之身",
-    "sub": "我仍爱你爱得不知天高地厚",
-    "url": "https://files.catbox.moe/g960ev.mp3"
+    "title": "惦念你",
+    "sub": "我想你 梦见你",
+    "url": "https://music.163.com/song/media/outer/url?id=2666966672.mp3"
   },
   {
-    "title": "我们的明天",
-    "sub": "爱从不曾保留 才勇敢了我",
-    "url": "https://files.catbox.moe/a3yjvv.mp3"
+    "title": "Complicated",
+    "sub": "你总是让我发现新的自己",
+    "url": "https://music.163.com/song/media/outer/url?id=2060567211.mp3"
   },
   {
-    "title": "难解",
-    "sub": "点炷高香敬予神明 被人嘲笑矢志不渝",
-    "url": "https://files.catbox.moe/1u8m3r.mp3"
-  },
-  {
-    "title": "最好的我 & 50 Feet",
-    "sub": "试着伸手 却连你的影子我都无法靠近",
-    "url": "https://files.catbox.moe/clsiyi.mp3"
-  },
-  {
-    "title": "同手同脚",
-    "sub": "也是存在在这个世界 唯一的唯一",
-    "url": "https://files.catbox.moe/b8hss3.mp3"
-  },
-  {
-    "title": "同花顺",
-    "sub": "只要肯爱得深 是不是就有这可能",
-    "url": "https://files.catbox.moe/28mw5d.mp3"
-  },
-  {
-    "title": "轻舞",
-    "sub": "轻舞吧 过往如裙纱",
-    "url": "https://files.catbox.moe/8n9lhi.mp3"
-  },
-  {
-    "title": "绝对占有 相对自由",
-    "sub": "赞美你包容你都是我的使命",
-    "url": "https://files.catbox.moe/zi4gxo.mp3"
-  },
-  {
-    "title": "千万次想象",
-    "sub": "我千万次想象 千万次模仿 思念的形状",
-    "url": "https://files.catbox.moe/4jtex8.mp3"
-  },
-  {
-    "title": "辞家千里",
-    "sub": "穿过无人问津去见山海万顷",
-    "url": "https://files.catbox.moe/2quy44.mp3"
-  },
-  {
-    "title": "Ryukyuvania",
-    "sub": "----",
-    "url": "https://files.catbox.moe/utmbqp.mp3"
-  },
-  {
-    "title": "沦陷",
-    "sub": "圈它在黑暗中逃不出的梦魇",
-    "url": "https://files.catbox.moe/0bhl3i.mp3"
-  },
-  {
-    "title": "晚枫歌",
-    "sub": "你又怎知我从未放手",
-    "url": "https://files.catbox.moe/xhwrwy.mp3"
-  },
-  {
-    "title": "I Need U",
-    "sub": "I need you girl",
-    "url": "https://files.catbox.moe/v1k4h8.mp3"
-  },
-  {
-    "title": "若梦",
-    "sub": "日升月落 此生依旧难舍",
-    "url": "https://files.catbox.moe/6uysqy.mp3"
-  },
-  {
-    "title": "爱人",
-    "sub": "可是恨的人没死成 爱的人没可能",
-    "url": "https://files.catbox.moe/wtbdxe.mp3"
-  },
-  {
-    "title": "星河叹",
-    "sub": "我盼孤身纵马 笛声漫天 四海任我游",
-    "url": "https://files.catbox.moe/de7g2m.mp3"
-  },
-  {
-    "title": "爱殇",
-    "sub": "假欢畅 又何妨 无人共享",
-    "url": "https://files.catbox.moe/or2hm7.mp3"
-  },
-  {
-    "title": "Una mattina",
-    "sub": "----",
-    "url": "https://files.catbox.moe/nf8o90.mp3"
-  },
-  {
-    "title": "顺其自然",
-    "sub": "You light up my heart",
-    "url": "https://files.catbox.moe/na01cn.mp3"
-  },
-  {
-    "title": "初见",
-    "sub": "若如初见 为谁而归",
-    "url": "https://files.catbox.moe/bumolx.mp3"
-  },
-  {
-    "title": "我好像在哪见过你",
-    "sub": "人们把难言的爱都埋入土壤里",
-    "url": "https://files.catbox.moe/vcidpc.mp3"
-  },
-  {
-    "title": "别回头",
-    "sub": "爱是年少时不堪其重 渗透灵魂的一阵剧痛",
-    "url": "https://files.catbox.moe/h1hwo5.mp3"
-  },
-  {
-    "title": "大鱼",
-    "sub": "怕你飞远去 怕你离我而去",
-    "url": "https://files.catbox.moe/jlcvkg.mp3"
-  },
-  {
-    "title": "人鱼的眼泪",
-    "sub": "Baby Don't cry",
-    "url": "https://files.catbox.moe/40fm4j.mp3"
-  },
-  {
-    "title": "九张机",
-    "sub": "我愿化作望断天涯那一方青石",
-    "url": "https://files.catbox.moe/hql6w5.mp3"
-  },
-  {
-    "title": "梦幻诛仙",
-    "sub": "来世若再会还与你双双对对",
-    "url": "https://files.catbox.moe/r6btwp.mp3"
-  },
-  {
-    "title": "寻常歌",
-    "sub": "所幸不过是 寻常人间事",
-    "url": "https://files.catbox.moe/ntcqvr.mp3"
-  },
-  {
-    "title": "公示情书",
-    "sub": "有种微妙确定的幸福 叫对方正在输入",
-    "url": "https://files.catbox.moe/rptwer.mp3"
-  },
-  {
-    "title": "现在那边是几点",
-    "sub": "请问你现在那边是几点 会不会还放有我的照片",
-    "url": "https://files.catbox.moe/icv2aa.mp3"
-  },
-  {
-    "title": "情人",
-    "sub": "气氛开始升温 危险又迷人",
-    "url": "https://files.catbox.moe/iqairg.mp3"
-  },
-  {
-    "title": "怜悯",
-    "sub": "我要带着爱意着恨你",
-    "url": "https://files.catbox.moe/242a1h.mp3"
-  },
-  {
-    "title": "疑心病",
-    "sub": "你终于说出口你对我感情也很重",
-    "url": "https://files.catbox.moe/jc1umm.mp3"
-  },
-  {
-    "title": "诀爱",
-    "sub": "若灵魂相结在天地之间",
-    "url": "https://files.catbox.moe/quqaws.mp3"
-  },
-  {
-    "title": "彼岸",
-    "sub": "她捧起镜花水月 一刹那湮灭",
-    "url": "https://files.catbox.moe/zxepep.mp3"
-  },
-  {
-    "title": "问情",
-    "sub": "当爱恨如潮生多残忍",
-    "url": "https://files.catbox.moe/erds0n.mp3"
-  },
-  {
-    "title": "同进退",
-    "sub": "我会牵着你手同进退 佛前立誓不后悔",
-    "url": "https://files.catbox.moe/vb6chf.mp3"
-  },
-  {
-    "title": "招摇",
-    "sub": "一句此生不换",
-    "url": "https://files.catbox.moe/oc86ih.mp3"
-  },
-  {
-    "title": "你要的全拿走",
-    "sub": "好聚好散听着也楚楚可怜",
-    "url": "https://files.catbox.moe/pegwqb.mp3"
-  },
-  {
-    "title": "云裳羽衣曲",
-    "sub": "故事鲜艳而缘分却太浅",
-    "url": "https://files.catbox.moe/memi6v.aac"
-  },
-  {
-    "title": "大梦归离",
-    "sub": "终于听风儿说 知道你在哪里",
-    "url": "https://files.catbox.moe/5z67vs.mp3"
-  },
-  {
-    "title": "偏向",
-    "sub": "为何会两败俱伤",
-    "url": "https://files.catbox.moe/i37f39.mp3"
-  },
-  {
-    "title": "Love me like you do",
-    "sub": "You're the only thing I wanna touch",
-    "url": "https://files.catbox.moe/arym0i.mp3"
-  },
-  {
-    "title": "Not snow,but U",
-    "sub": "我期待的不是雪而是有你的冬天",
-    "url": "https://files.catbox.moe/6rk4gw.mp3"
-  },
-  {
-    "title": "The Evergreen",
-    "sub": "我恍然明了我所需的一切已尽数摆在眼前",
-    "url": "https://files.catbox.moe/ca3rim.mp3"
-  },
-  {
-    "title": "冥河螺旋",
-    "sub": "我如此希望 我伴你左右",
-    "url": "https://files.catbox.moe/xtj8db.mp3"
-  },
-  {
-    "title": "熄灭",
-    "sub": "你总问我在一起会不会感到厌倦",
-    "url": "https://files.catbox.moe/wnzxou.mp3"
-  },
-  {
-    "title": "爱人错过",
-    "sub": "我肯定在几百年前就说过爱你",
-    "url": "https://files.catbox.moe/q2nx16.mp3"
-  },
-  {
-    "title": "我想念",
-    "sub": "我想念你说过的那种永远",
-    "url": "https://files.catbox.moe/3qxads.mp3"
-  },
-  {
-    "title": "此生不换",
-    "sub": "再有一万年深情也不变",
-    "url": "https://files.catbox.moe/72ik88.mp3"
-  },
-  {
-    "title": "鳥の詩",
-    "sub": "----",
-    "url": "https://files.catbox.moe/966u00.mp3"
-  },
-  {
-    "title": "24/7,365",
-    "sub": "Give you my name if you wanted to",
-    "url": "https://files.catbox.moe/8bncbu.mp3"
-  },
-  {
-    "title": "2017,你",
-    "sub": "谁也不知道那满载的心 正一步一步跟随你的指引",
-    "url": "https://files.catbox.moe/yzo0f8.mp3"
-  },
-  {
-    "title": "Erica",
-    "sub": "우린 절대로 멀어지지말자",
-    "url": "https://files.catbox.moe/soz77u.mp3"
-  },
-  {
-    "title": "Forest Mixtape",
-    "sub": "----",
-    "url": "https://files.catbox.moe/qvu87r.mp3"
-  },
-  {
-    "title": "If You Love Me",
-    "sub": "내 가슴 한켠에 그대를 쓰고",
-    "url": "https://files.catbox.moe/nktyqi.mp3"
-  },
-  {
-    "title": "Perfect Version Of Me",
-    "sub": "But you can't love me without loving yourself",
-    "url": "https://files.catbox.moe/8t4oca.mp3"
-  },
-  {
-    "title": "爱人错过",
-    "sub": "我肯定在几百年前就说过爱你",
-    "url": "https://files.catbox.moe/quoufu.mp3"
-  },
-  {
-    "title": "超感",
-    "sub": "就让我成为你的枪 只为你一个人上膛",
-    "url": "https://files.catbox.moe/1es15e.mp3"
-  },
-  {
-    "title": "春日小径花园",
-    "sub": "----",
-    "url": "https://files.catbox.moe/bujm9x.mp3"
-  },
-  {
-    "title": "当遇见你",
-    "sub": "这一秒 像蜜一般的味道 是你给我的讯号",
-    "url": "https://files.catbox.moe/ultuhw.mp3"
-  },
-  {
-    "title": "读心术",
-    "sub": "束一个马尾 束起所有伤悲",
-    "url": "https://files.catbox.moe/mees4p.mp3"
-  },
-  {
-    "title": "朵朵",
-    "sub": "墙角开了一朵小花 没人管他自己长大",
-    "url": "https://files.catbox.moe/uk1rzh.mp3"
-  },
-  {
-    "title": "给你一瓶魔法药水",
-    "sub": "我们一起去太空旅行",
-    "url": "https://files.catbox.moe/j5grzr.aac"
-  },
-  {
-    "title": "好事要发生",
-    "sub": "阳光撞怀中 有好事要发生 我如一道绚烂的红",
-    "url": "https://files.catbox.moe/63p0x7.mp3"
-  },
-  {
-    "title": "驾鹤西去",
-    "sub": "浮生苦闷有太多 我总爱做极乐的美梦",
-    "url": "https://files.catbox.moe/9l0uva.mp3"
-  },
-  {
-    "title": "浆果",
-    "sub": "A piece of heart he flies out when she's gone",
-    "url": "https://files.catbox.moe/l0gpmk.mp3"
-  },
-  {
-    "title": "君莫离",
-    "sub": "愿君莫离 朝暮两相依",
-    "url": "https://files.catbox.moe/gy3bi9.mp3"
-  },
-  {
-    "title": "路过人间",
-    "sub": "相遇离别 贪嗔爱痴怨",
-    "url": "https://files.catbox.moe/9o5udi.mp3"
-  },
-  {
-    "title": "没关系",
-    "sub": "空气像青苹果公车开满花朵",
-    "url": "https://files.catbox.moe/iv8i2j.mp3"
-  },
-  {
-    "title": "你说爱情啊",
-    "sub": "满载故事盛开的花 我翻越山海送给你啊",
-    "url": "https://files.catbox.moe/b398la.aac"
-  },
-  {
-    "title": "失眠",
-    "sub": "尝试过爱恋 尝试过缠绵",
-    "url": "https://files.catbox.moe/m6j0s1.mp3"
-  },
-  {
-    "title": "十二月的奇迹",
-    "sub": "我望眼欲穿看我看不到的你",
-    "url": "https://files.catbox.moe/fkjyuk.aac"
-  },
-  {
-    "title": "叹云兮",
-    "sub": "别怨我不在身边 记住 我会在你的心里面",
-    "url": "https://files.catbox.moe/24q2xu.aac"
-  },
-  {
-    "title": "天外来物",
-    "sub": "你在世俗里的名字不重要了",
-    "url": "https://files.catbox.moe/brd7c5.mp3"
-  },
-  {
-    "title": "我用什么把你留住",
-    "sub": "恍然抬头 梦却醒了",
-    "url": "https://files.catbox.moe/f86tc1.mp3"
-  },
-  {
-    "title": "喜欢你",
-    "sub": "车窗上的雾气 仿佛是你的爱在呼吸",
-    "url": "https://files.catbox.moe/11vacs.mp3"
-  },
-  {
-    "title": "锈",
-    "sub": "给你的情诗生了锈 我也变成新和旧",
-    "url": "https://files.catbox.moe/qpxik8.mp3"
-  },
-  {
-    "title": "用尽我的一切奔向你",
-    "sub": "如果这世界复杂 虚假 喧哗",
-    "url": "https://files.catbox.moe/1tlog4.mp3"
-  },
-  {
-    "title": "种果无果",
-    "sub": "你是我亲手种下的 栽满了爱意的",
-    "url": "https://files.catbox.moe/2k1nmo.mp3"
-  },
-  {
-    "title": "珠玉",
-    "sub": "每想到一些 天地都容纳不下的说法",
-    "url": "https://files.catbox.moe/kyajap.mp3"
-  },
-  {
-    "title": "迷人的危险",
-    "sub": "为什么爱会让人变残缺",
-    "url": "https://files.catbox.moe/a3iann.aac"
-  },
-  {
-    "title": "母神傩",
-    "sub": "翻滚出七情六欲 和喜怒哀乐",
-    "url": "https://files.catbox.moe/6n36qs.mp3"
-  },
-  {
-    "title": "Soundtrack for Your Backseat",
-    "sub": "My love is heavy with dope",
-    "url": "https://files.catbox.moe/3elexm.mp3"
-  },
-  {
-    "title": "Funny Love",
-    "sub": "You treat me right and make me find",
-    "url": "https://files.catbox.moe/bm63nl.mp3"
-  },
-  {
-    "title": "剩下的盛夏",
-    "sub": "我们说过要永远在对方身边",
-    "url": "https://files.catbox.moe/x6afqu.mp3"
-  },
-  {
-    "title": "BACK SEAT",
-    "sub": "어떤 것도 우릴 멈출 순 없어",
-    "url": "https://files.catbox.moe/qg59ox.mp3"
-  },
-  {
-    "title": "눈, 코, 입",
-    "sub": "널 보낼 수 없는 나의 욕심이",
-    "url": "https://files.catbox.moe/puq3bz.aac"
-  },
-  {
-    "title": "生物钟",
-    "sub": "----",
-    "url": "https://files.catbox.moe/37g4kw.mp3"
-  },
-  {
-    "title": "味道",
-    "sub": "你是我眼里最美的花朵",
-    "url": "https://files.catbox.moe/964spg.mp3"
-  },
-  {
-    "title": "记忆中的你",
-    "sub": "----",
-    "url": "https://files.catbox.moe/rfoi2l.mp3"
-  },
-  {
-    "title": "我们俩",
-    "sub": "你在左边，我紧靠右",
-    "url": "https://files.catbox.moe/u8521d.aac"
-  },
-  {
-    "title": "蓝色雨",
-    "sub": "我爱你真的爱你",
-    "url": "https://files.catbox.moe/4d4hx2.mp3"
-  },
-  {
-    "title": "一笑倾城",
-    "sub": "想和你铺纸笔写余生的篇章",
-    "url": "https://files.catbox.moe/o3jk7p.aac"
-  },
-  {
-    "title": "真夜中のドア",
-    "sub": "まだ忘れず大事にしていた",
-    "url": "https://files.catbox.moe/utz24h.aac"
+    "title": "红线",
+    "sub": "月光下我们不只是暧昧",
+    "url": "https://music.163.com/song/media/outer/url?id=3343519052.mp3"
   }
 ];
 
@@ -2320,6 +1762,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         if (vinylRecord.classList.contains('has-cover')) {
             if (confirm('想要重置回默认的【主题色黑胶】样式吗？\n\n• 点击【确定】恢复默认\n• 点击【取消】选择新图片')) {
                 localforage.removeItem(APP_PREFIX + 'playerCover');
+                safeRemoveItem(APP_PREFIX + 'playerCover');
                 applyPlayerCover(null);
                 showNotification('已恢复默认黑胶样式', 'success');
                 return;
@@ -2394,65 +1837,103 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
 
     let currentIndex = 0;
     let isPlaying = false;
-    let playMode = 'sequence';
+    let pendingAutoPlay = false;
+    let loadingNeTrack = false;
+    const modeKey = APP_PREFIX + 'musicPlayMode';
+    const lastTrackKey = APP_PREFIX + 'musicLastPlayedTrack';
+    const modeLabels = { sequence: '顺序播放', single: '单曲循环', shuffle: '随机播放' };
+    const storedMode = safeGetItem(modeKey);
+    let playMode = Object.hasOwn(modeLabels, storedMode) ? storedMode : 'sequence';
     let editModeIndex = -1;
     let searchTerm = '';
     let isSearchVisible = false;
 
     function loadSong(index) {
-        if (songs.length === 0) return;
+        if (songs.length === 0) {
+            audio.removeAttribute('src');
+            audio.load();
+            document.getElementById('music-title').textContent = '歌单为空';
+            document.getElementById('music-subtitle').textContent = '';
+            document.getElementById('icon-play').style.display = 'block';
+            document.getElementById('icon-pause').style.display = 'none';
+            player.classList.remove('playing');
+            return;
+        }
         if (index >= songs.length) index = 0;
         if (index < 0) index = songs.length - 1;
 
         const song = songs[index];
         document.getElementById('music-title').innerText = song.title;
         document.getElementById('music-subtitle').innerText = song.sub;
-        
-        if (song.url) audio.src = song.url;
+        const wantPlay = pendingAutoPlay || isPlaying;
+        pendingAutoPlay = false;
+
+        if (song.neId) {
+            // 网易云直链带时间戳会过期，每次播放重新换取
+            audio.removeAttribute('src');
+            loadingNeTrack = true;
+            window.neResolveUrl?.(song.neId, [song.title, song.sub].filter(Boolean).join(' ')).then(url => {
+                if (songs[index] !== song) { loadingNeTrack = false; return; }
+                loadingNeTrack = false;
+                audio.src = url;
+                if (wantPlay) audio.play().catch(() => {});
+            }).catch(e => {
+                loadingNeTrack = false;
+                showNotification(e.message || '这首歌暂时播放不了', 'error');
+            });
+        } else if (song.url) {
+            audio.src = song.url;
+            loadingNeTrack = false;
+            if (wantPlay) audio.play().catch(() => {});
+        }
+        document.getElementById('progress-bar').style.width = '0%';
         updatePlaylistHighlight();
     }
 
     function togglePlay() {
-        if (songs.length === 0) {
+        if (!audio.getAttribute('src')) {
             showNotification('播放列表为空', 'warning');
             return;
         }
-        if (isPlaying) {
-            audio.pause();
-            isPlaying = false;
-            document.getElementById('icon-play').style.display = 'block';
-            document.getElementById('icon-pause').style.display = 'none';
-            player.classList.remove('playing');
-        } else {
-            const playPromise = audio.play();
-            if (playPromise !== undefined) {
-                playPromise.then(_ => {
-                    isPlaying = true;
-                    document.getElementById('icon-play').style.display = 'none';
-                    document.getElementById('icon-pause').style.display = 'block';
-                    player.classList.add('playing');
-                }).catch(error => {
-                    console.error(error);
-                    showNotification('播放失败，请检查网络或链接是否有效', 'error');
-                });
+        if (!audio.paused && !audio.ended) audio.pause();
+        else audio.play().catch(error => {
+            if (error.name !== 'AbortError') {
+                showNotification('播放失败，请检查网络或链接是否有效', 'error');
             }
-        }
+        });
     }
 
+    window.selectMusicInviteTrack = (url, name) => {
+        const index = songs.findIndex(song => song.url === url);
+        if (index >= 0) {
+            currentIndex = index;
+            if (audio.src !== url) loadSong(index);
+            else updatePlaylistHighlight();
+        } else if (audio.src !== url) {
+            audio.src = url;
+            document.getElementById('music-subtitle').textContent = '';
+            document.getElementById('progress-bar').style.width = '0%';
+        }
+        if (name) document.getElementById('music-title').textContent = name;
+    };
+
     function nextSong() {
+        if (window.MusicInvite?.playReservedNext()) return;
         if (songs.length === 0) return;
-        if (playMode === 'single') { loadSong(currentIndex); }
+        const shouldPlay = isPlaying || audio.ended;
+        if (playMode === 'single') { pendingAutoPlay = shouldPlay; loadSong(currentIndex); }
         else if (playMode === 'shuffle') currentIndex = Math.floor(Math.random() * songs.length);
         else currentIndex = (currentIndex + 1) % songs.length;
-        if (playMode !== 'single') loadSong(currentIndex);
-        if (isPlaying) audio.play();
+        if (playMode !== 'single') { pendingAutoPlay = shouldPlay; loadSong(currentIndex); }
+        if (shouldPlay) audio.play().catch(() => {});
     }
 
     function prevSong() {
         if (songs.length === 0) return;
         currentIndex = (currentIndex - 1 + songs.length) % songs.length;
+        pendingAutoPlay = isPlaying;
         loadSong(currentIndex);
-        if (isPlaying) audio.play();
+        if (isPlaying) audio.play().catch(() => {});
     }
 
     function savePlaylist() {
@@ -2681,7 +2162,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
                         if (songs.length > 0) {
                             currentIndex = realIndex % songs.length;
                             loadSong(currentIndex);
-                            if (isPlaying) audio.play();
+                            if (isPlaying) audio.play().catch(() => {});
                         } else {
                             audio.pause();
                             isPlaying = false;
@@ -2698,7 +2179,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
                 currentIndex = realIndex;
                 loadSong(currentIndex);
                 if (!isPlaying) togglePlay();
-                else audio.play();
+                else audio.play().catch(() => {});
             });
 
             container.appendChild(div);
@@ -2710,14 +2191,30 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         if (contentDiv) renderListContent(contentDiv);
     }
 
-    confirmAddSongBtn.addEventListener('click', () => {
+    confirmAddSongBtn.addEventListener('click', async () => {
         const title = newSongTitle.value.trim();
         const sub = newSongSub.value.trim();
-        const url = newSongUrl.value.trim();
+        const rawUrl = newSongUrl.value.trim();
 
-        if (!title || !url) {
+        if (!title || !rawUrl) {
             showNotification('歌名和链接不能为空', 'error');
             return;
+        }
+
+        let url = rawUrl;
+        let neId = null;
+        const parsedNe = extractNeId(rawUrl);
+        if (parsedNe) {
+            confirmAddSongBtn.disabled = true;
+            try {
+                url = await resolvePlayableUrl(rawUrl, [title, sub].filter(Boolean).join(' '));
+                neId = parsedNe.short ? null : String(parsedNe);
+            } catch (e) {
+                showNotification(e.message || '获取播放地址失败', 'error');
+                confirmAddSongBtn.disabled = false;
+                return;
+            }
+            confirmAddSongBtn.disabled = false;
         }
 
         const songData = {
@@ -2726,6 +2223,7 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
             url,
             isCustom: true
         };
+        if (neId) songData.neId = neId;
 
         if (editModeIndex >= 0) {
             songs[editModeIndex] = songData;
@@ -2748,6 +2246,315 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
         hideModal(addSongModal);
     });
 
+    // ===== 网易云：链接解析 / 搜索 / 播放地址换取 =====
+    const NE_API = 'https://music-api.gdstudio.xyz/api.php';
+    const neCache = new Map();
+    // 接口限流：10 秒内不超过 5 次，413/503 会直接失败，所以串行排队 + 限速 + 重试
+    let neQueue = Promise.resolve();
+    let neLastAt = 0;
+    const NE_GAP = 420;
+    const neRequest = async (params) => {
+        const wait = Math.max(0, neLastAt + NE_GAP - Date.now());
+        if (wait) await new Promise(r => setTimeout(r, wait));
+        neLastAt = Date.now();
+        const query = new URLSearchParams(params).toString();
+        let resp = await fetch(NE_API + '?' + query, { cache: 'no-store' });
+        if (resp.status === 429 || resp.status === 503) {
+            await new Promise(r => setTimeout(r, 1600));
+            neLastAt = Date.now();
+            resp = await fetch(NE_API + '?' + query, { cache: 'no-store' });
+        }
+        if (!resp.ok) throw new Error('网络错误 ' + resp.status);
+        return resp.json();
+    };
+    const neFetchJson = (params) => {
+        const task = neQueue.then(() => neRequest(params), () => neRequest(params));
+        neQueue = task.catch(() => {});
+        return task;
+    };
+    // 接口有时候把结果包成数组、有时候直接给一个对象，统一取第一个
+    const neFirst = (data) => Array.isArray(data) ? (data[0] || null) : (data && typeof data === 'object' ? data : null);
+    const neList = (data) => Array.isArray(data) ? data : (data && typeof data === 'object' ? [data] : []);
+    // 网易云源对 VIP / 付费曲目返回空地址，此时拿歌名+歌手去别的音源找同一首歌
+    const neFallbackResolve = async (hint) => {
+        if (!hint) return '';
+        for (const source of ['joox', 'bilibili']) {
+            try {
+                const found = await neFetchJson({ types: 'search', source, name: hint, count: 1, pages: 1 });
+                const hit = neFirst(found);
+                if (!hit || !hit.id) continue;
+                const data = await neFetchJson({ types: 'url', source, id: hit.id, br: 320 });
+                const url = neFirst(data)?.url;
+                if (url && /^https:/.test(url)) return url;
+            } catch (e) {}
+        }
+        return '';
+    };
+    // 登录后走自己的账号取直链，VIP 曲目这时才有地址
+    const neResolveByAccount = async (id) => {
+        const ck = neCookieParam();
+        if (!ck) return '';
+        try {
+            const resp = await fetch('https://api.2leo.top/song/url/v1?id=' + encodeURIComponent(id) +
+                '&level=exhigh&cookie=' + encodeURIComponent(ck), { cache: 'no-store' });
+            if (!resp.ok) return '';
+            const data = await resp.json();
+            const url = neFirst(data?.data)?.url || '';
+            return url && /^https?:/.test(url) ? url : '';
+        } catch (e) {
+            return '';
+        }
+    };
+    const neResolveUrl = async (id, hint) => {
+        const key = String(id);
+        if (neCache.has(key)) return neCache.get(key);
+        let url = await neResolveByAccount(key);
+        if (!url) {
+            try {
+                const data = await neFetchJson({ types: 'url', source: 'netease', id: key, br: 320 });
+                url = neFirst(data)?.url || '';
+            } catch (e) {}
+        }
+        if (!url) url = await neFallbackResolve(String(hint || '').trim());
+        if (!url) throw new Error('这首歌拿不到播放地址，可能已下架或被版权限制');
+        neCache.set(key, url);
+        return url;
+    };
+    const extractNeId = (text) => {
+        const raw = String(text || '').trim();
+        const direct = /^\d{4,}$/.exec(raw);
+        if (direct) return direct[0];
+        const fromSong = /music\.163\.com\/(?:#\/)?song\?id=(\d+)/.exec(raw);
+        if (fromSong) return fromSong[1];
+        const fromShort = /163cn\.tv\/([A-Za-z0-9]+)/.exec(raw);
+        if (fromShort) return { short: fromShort[1] };
+        return null;
+    };
+    const neArtist = (item) => Array.isArray(item.artist) ? item.artist.join(' / ') : (item.artist || '');
+
+    const neResults = document.getElementById('ne-search-results');
+    const neSearchInput = document.getElementById('ne-search-input');
+    const neSearchBtn = document.getElementById('ne-search-btn');
+
+    const renderNeResults = (list) => {
+        if (!neResults) return;
+        if (!list || !list.length) {
+            neResults.innerHTML = '<div style="font-size:12px;color:var(--text-secondary);padding:8px;">没搜到，换个关键词试试</div>';
+            return;
+        }
+        neResults.innerHTML = list.slice(0, 12).map((item, i) => (
+            '<button type="button" class="ne-result-item" data-idx="' + i + '" ' +
+            'style="display:block;width:100%;text-align:left;padding:8px 10px;border:0;border-bottom:1px solid var(--border-color);background:transparent;cursor:pointer;color:var(--text-primary);">' +
+            '<div style="font-size:13px;">' + escapeHtmlText(String(item.name || '')) + '</div>' +
+            '<div style="font-size:11px;color:var(--text-secondary);">' + escapeHtmlText(String(neArtist(item) || '')) + '</div>' +
+            '</button>'
+        )).join('');
+        neResults._list = list;
+    };
+
+    const runNeSearch = async () => {
+        const keyword = (neSearchInput?.value || '').trim();
+        if (!keyword) return;
+        if (neResults) neResults.innerHTML = '<div style="font-size:12px;color:var(--text-secondary);padding:8px;">搜索中…</div>';
+        try {
+            const data = await neFetchJson({ types: 'search', source: 'netease', name: keyword, count: 12, pages: 1 });
+            renderNeResults(neList(data));
+        } catch (e) {
+            if (neResults) neResults.innerHTML = '<div style="font-size:12px;color:var(--text-secondary);padding:8px;">搜索失败：' + escapeHtmlText(String(e.message || '网络异常')) + '</div>';
+        }
+    };
+
+    neSearchBtn?.addEventListener('click', runNeSearch);
+    neSearchInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runNeSearch(); } });
+
+    neResults?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.ne-result-item');
+        if (!btn) return;
+        const list = neResults._list || [];
+        const item = list[Number(btn.dataset.idx)];
+        if (!item) return;
+        newSongTitle.value = item.name || '';
+        newSongSub.value = neArtist(item);
+        newSongUrl.value = String(item.id);
+        neResults.innerHTML = '';
+        showNotification('已填入，点「添加播放」即可', 'success');
+    });
+
+    // 音源入口：填的是网易云 ID / 链接时自动换直链，其它情况按原样播放
+    const resolvePlayableUrl = async (rawUrl, hint) => {
+        const ne = extractNeId(rawUrl);
+        if (!ne) return rawUrl;
+        if (ne.short) throw new Error('短链需要先在浏览器打开一次，把完整链接贴进来');
+        return neResolveUrl(ne, hint);
+    };
+    window.resolvePlayableUrl = resolvePlayableUrl;
+    window.neResolveUrl = neResolveUrl;
+
+    // ===== 网易云扫码登录：登录后 VIP 歌曲用自己的账号取直链 =====
+    // 登录接口支持 ?cookie= 传凭证，纯静态站点也能用；只存 MUSIC_U 这一个键
+    const NE_LOGIN_API = 'https://api.2leo.top';
+    const NE_COOKIE_KEY = 'neMusicCookieV1';
+    const neLoginApi = async (path, params) => {
+        const query = new URLSearchParams(params || {}).toString();
+        const resp = await fetch(NE_LOGIN_API + path + (query ? '?' + query : ''), { cache: 'no-store' });
+        if (!resp.ok) throw new Error('登录接口异常 ' + resp.status);
+        return resp.json();
+    };
+    const neGetCookie = () => {
+        try { return localStorage.getItem(NE_COOKIE_KEY) || ''; } catch (e) { return ''; }
+    };
+    const neCookieParam = (cookie) => {
+        const raw = cookie || neGetCookie();
+        if (!raw) return '';
+        // 只要 MUSIC_U，别的键留着反而会让网易判成无效 cookie
+        const m = /MUSIC_U=([^;]+)/.exec(raw);
+        return m ? 'MUSIC_U=' + m[1] : raw;
+    };
+    const neSetCookie = (raw) => {
+        const val = neCookieParam(raw);
+        try {
+            if (val && /MUSIC_U=/.test(val)) localStorage.setItem(NE_COOKIE_KEY, val);
+            else localStorage.removeItem(NE_COOKIE_KEY);
+        } catch (e) {}
+    };
+
+    const neLoginStatusEl = document.getElementById('ne-login-status');
+    const neLoginOpenBtn = document.getElementById('ne-login-open');
+    const neLoginModal = document.getElementById('ne-login-modal');
+    const neQrBox = document.getElementById('ne-qr-box');
+    const neQrTip = document.getElementById('ne-qr-tip');
+    const neQrHint = document.getElementById('ne-qr-hint');
+    let neQrTimer = null;
+    let neQrKey = '';
+    let neQrOpenedAt = 0;
+
+    const renderNeLoginState = (nickname) => {
+        if (neLoginOpenBtn) {
+            neLoginOpenBtn.textContent = nickname ? '已登录' : '扫码登录';
+            neLoginOpenBtn.classList.toggle('logged-in', !!nickname);
+        }
+        if (neLoginStatusEl) {
+            neLoginStatusEl.textContent = nickname
+                ? '已登录：' + nickname + '，VIP 歌曲可以直接播放'
+                : '网易云未登录，只能播放免费歌曲';
+        }
+    };
+
+    const stopNeQrPolling = () => {
+        if (neQrTimer) { clearInterval(neQrTimer); neQrTimer = null; }
+    };
+
+    const setNeQrTip = (text, cls) => {
+        if (!neQrHint) return;
+        neQrHint.textContent = text;
+        neQrHint.className = 'ne-qr-hint' + (cls ? ' ' + cls : '');
+    };
+
+    const loadNeQrCode = async () => {
+        stopNeQrPolling();
+        neQrKey = '';
+        neQrOpenedAt = Date.now();
+        if (neQrBox) neQrBox.innerHTML = '<div class="ne-qr-tip">正在获取二维码…</div>';
+        setNeQrTip('打开网易云音乐 App，点左上角「扫一扫」');
+        try {
+            const keyResp = await neLoginApi('/login/qr/key', { timestamp: Date.now() });
+            const key = keyResp?.data?.unikey;
+            if (!key) throw new Error('二维码获取失败');
+            neQrKey = key;
+            const createResp = await neLoginApi('/login/qr/create', { key, qrimg: true, timestamp: Date.now() });
+            const qrimg = createResp?.data?.qrimg;
+            if (!qrimg) throw new Error('二维码图片获取失败');
+            if (neQrBox) neQrBox.innerHTML = '<img alt="网易云登录二维码" src="' + qrimg + '">';
+            neQrTimer = setInterval(pollNeQr, 2000);
+        } catch (e) {
+            if (neQrBox) neQrBox.innerHTML = '<div class="ne-qr-tip">二维码加载失败</div>';
+            setNeQrTip('二维码加载失败：' + String(e.message || '网络异常') + '，点「刷新二维码」重试', 'err');
+        }
+    };
+
+    const pollNeQr = async () => {
+        if (!neQrKey) return;
+        // 二维码 5 分钟过期，别一直轮询
+        if (Date.now() - neQrOpenedAt > 300000) {
+            stopNeQrPolling();
+            setNeQrTip('二维码已过期，点「刷新二维码」重新获取', 'err');
+            return;
+        }
+        try {
+            const resp = await neLoginApi('/login/qr/check', { key: neQrKey, timestamp: Date.now() });
+            const code = Number(resp?.code);
+            if (code === 800) {
+                stopNeQrPolling();
+                setNeQrTip('二维码已过期，点「刷新二维码」重新获取', 'err');
+            } else if (code === 802) {
+                setNeQrTip('已扫码，请在手机上点「确认登录」', 'ok');
+            } else if (code === 803) {
+                stopNeQrPolling();
+                neSetCookie(resp.cookie || '');
+                if (!neGetCookie()) {
+                    setNeQrTip('登录成功但没拿到凭证，请重试', 'err');
+                    return;
+                }
+                neCache.clear();
+                setNeQrTip('登录成功', 'ok');
+                const nickname = await fetchNeLoginName();
+                renderNeLoginState(nickname);
+                setTimeout(() => { if (neLoginModal) hideModal(neLoginModal); }, 900);
+            }
+        } catch (e) {}
+    };
+
+    const fetchNeLoginName = async () => {
+        const ck = neCookieParam();
+        if (!ck) return '';
+        try {
+            const resp = await neLoginApi('/login/status', { cookie: ck, timestamp: Date.now() });
+            return resp?.data?.profile?.nickname || resp?.profile?.nickname || '';
+        } catch (e) {
+            return '';
+        }
+    };
+
+    const openNeLoginModal = async () => {
+        if (!neLoginModal) return;
+        showModal(neLoginModal);
+        const nickname = await fetchNeLoginName();
+        if (nickname) {
+            renderNeLoginState(nickname);
+            setNeQrTip('当前已登录：' + nickname + '。要换账号就重新扫码', 'ok');
+        }
+        await loadNeQrCode();
+    };
+
+    neLoginOpenBtn?.addEventListener('click', openNeLoginModal);
+    document.getElementById('ne-login-refresh')?.addEventListener('click', loadNeQrCode);
+    document.getElementById('ne-login-close')?.addEventListener('click', () => {
+        stopNeQrPolling();
+        if (neLoginModal) hideModal(neLoginModal);
+    });
+
+    // 启动时同步一下登录状态（有 cookie 才请求）
+    if (neGetCookie()) {
+        renderNeLoginState('');
+        fetchNeLoginName().then((name) => { if (name) renderNeLoginState(name); });
+    }
+
+    const playerInset = 8;
+    let preferredPlayerPosition;
+    const clampPlayerPosition = (position, size, viewport) =>
+        Math.max(playerInset, Math.min(position, viewport - size - playerInset));
+
+    function positionPlayer(left, top) {
+        if (!player.offsetWidth || !player.offsetHeight) return;
+        const rect = player.getBoundingClientRect();
+        preferredPlayerPosition ??= { left: rect.left, top: rect.top };
+        const x = clampPlayerPosition(left ?? preferredPlayerPosition.left, player.offsetWidth, window.innerWidth);
+        const y = clampPlayerPosition(top ?? preferredPlayerPosition.top, player.offsetHeight, window.innerHeight);
+        if (left !== undefined && top !== undefined) preferredPlayerPosition = { left: x, top: y };
+        if (x !== rect.left) player.style.left = x + 'px';
+        if (y !== rect.top) player.style.top = y + 'px';
+    }
+
     function setupDrag() {
         let isDragging = false, startX, startY, initialLeft, initialTop, hasMoved = false;
         const dragStart = (e) => {
@@ -2758,7 +2565,6 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
             const rect = player.getBoundingClientRect();
             initialLeft = rect.left; initialTop = rect.top;
             player.style.transition = 'none';
-            playlist.style.transition = 'none';
         };
         const dragMove = (e) => {
             if (!isDragging) return;
@@ -2768,21 +2574,12 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
             const dy = event.clientY - startY;
             if (Math.abs(dx) > 3 || Math.abs(dy) > 3) hasMoved = true;
 
-            let newLeft = initialLeft + dx;
-            let newTop = initialTop + dy;
-            const maxLeft = window.innerWidth - player.offsetWidth;
-            const maxTop = window.innerHeight - player.offsetHeight;
-            player.style.left = Math.max(0, Math.min(newLeft, maxLeft)) + 'px';
-            player.style.top = Math.max(0, Math.min(newTop, maxTop)) + 'px';
-            const rect = player.getBoundingClientRect();
-            playlist.style.left = rect.left + 'px';
-playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 65 : 155)) + 'px';
-};
+            if (hasMoved) positionPlayer(initialLeft + dx, initialTop + dy);
+        };
         const dragEnd = () => {
             if (!isDragging) return;
             isDragging = false;
             player.style.transition = '';
-            playlist.style.transition = '';
         };
         player.addEventListener('mousedown', dragStart);
         document.addEventListener('mousemove', dragMove);
@@ -2790,14 +2587,17 @@ playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 65 : 
         player.addEventListener('touchstart', dragStart, { passive: false });
         document.addEventListener('touchmove', dragMove, { passive: false });
         document.addEventListener('touchend', dragEnd);
+        document.addEventListener('touchcancel', dragEnd);
+        window.addEventListener('resize', () => positionPlayer());
+        if (typeof ResizeObserver === 'function') {
+            const observer = new ResizeObserver(() => positionPlayer());
+            observer.observe(player);
+        }
 
         miniView.addEventListener('click', () => {
             if (!hasMoved && player.classList.contains('collapsed')) {
                 player.classList.remove('collapsed');
-                setTimeout(() => {
-                    const rect = player.getBoundingClientRect();
-                    playlist.style.top = (rect.top + 150) + 'px';
-                }, 300);
+                positionPlayer();
             }
         });
     }
@@ -2811,7 +2611,9 @@ playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 65 : 
     if (_minimize_btnEl) _minimize_btnEl.addEventListener('click', (e) => {
         e.stopPropagation();
         player.classList.add('collapsed');
-        playlist.classList.remove('active');
+        temporaryMusicFloat = false;
+        syncFloatingMusicPlayer();
+        positionPlayer();
     });
 
     progressArea.addEventListener('click', (e) => {
@@ -2827,40 +2629,56 @@ playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 65 : 
     });
     audio.addEventListener('ended', nextSong);
 
-    const _mode_btnEl = document.getElementById('mode-btn');
-    if (_mode_btnEl) _mode_btnEl.addEventListener('click', () => {
-        if (playMode === 'sequence') { playMode = 'single'; }
-        else if (playMode === 'single') { playMode = 'shuffle'; }
-        else { playMode = 'sequence'; }
-        document.getElementById('icon-loop').style.display   = playMode === 'sequence' ? 'block' : 'none';
-        document.getElementById('icon-single').style.display = playMode === 'single'   ? 'block' : 'none';
-        document.getElementById('icon-shuffle').style.display= playMode === 'shuffle'  ? 'block' : 'none';
-        const labels = { sequence: '顺序播放', single: '单曲循环', shuffle: '随机播放' };
-        showNotification(labels[playMode], 'info', 1000);
+    const modeButton = document.getElementById('mode-btn');
+    function syncMode() {
+        document.getElementById('icon-loop').style.display = playMode === 'sequence' ? 'block' : 'none';
+        document.getElementById('icon-single').style.display = playMode === 'single' ? 'block' : 'none';
+        document.getElementById('icon-shuffle').style.display = playMode === 'shuffle' ? 'block' : 'none';
+        modeButton.dataset.mode = playMode;
+        modeButton.title = modeLabels[playMode];
+        modeButton.setAttribute('aria-label', modeLabels[playMode] + '，点击切换');
+    }
+    modeButton.addEventListener('click', () => {
+        const modes = Object.keys(modeLabels);
+        playMode = modes[(modes.indexOf(playMode) + 1) % modes.length];
+        safeSetItem(modeKey, playMode);
+        syncMode();
+        showNotification(modeLabels[playMode], 'info', 1000);
+    });
+    syncMode();
+
+    function syncPlayback() {
+        isPlaying = !audio.paused && !audio.ended;
+        document.getElementById('icon-play').style.display = isPlaying ? 'none' : 'block';
+        document.getElementById('icon-pause').style.display = isPlaying ? 'block' : 'none';
+        player.classList.toggle('playing', isPlaying);
+    }
+    ['play', 'pause', 'error', 'emptied'].forEach(event => audio.addEventListener(event, syncPlayback));
+
+    audio.addEventListener('playing', () => {
+        if (!audio.getAttribute('src')) return;
+        safeSetItem(lastTrackKey, {
+            url: audio.src,
+            title: document.getElementById('music-title').textContent,
+            sub: document.getElementById('music-subtitle').textContent,
+            inPlaylist: songs.some(song => song.url === audio.src)
+        });
     });
 
-    const listBtn = document.getElementById('list-btn');
-    listBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const rect = player.getBoundingClientRect();
-        playlist.style.left = rect.left + 'px';
-        playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 62 : 150)) + 'px';
-        playlist.classList.toggle('active');
-    });
-
-    document.addEventListener('click', (e) => {
-        if (!playlist.contains(e.target) && !listBtn.contains(e.target) && !player.contains(e.target) && !e.target.closest('#add-song-modal')) {
-            playlist.classList.remove('active');
-        }
-    });
-
-    loadSong(0);
+    let lastTrack;
+    try { lastTrack = JSON.parse(safeGetItem(lastTrackKey) || 'null'); } catch {}
+    const savedIndex = songs.findIndex(song => song.url === lastTrack?.url);
+    if (savedIndex >= 0) {
+        currentIndex = savedIndex;
+        loadSong(currentIndex);
+    } else if (lastTrack?.inPlaylist === false && /^https?:\/\//i.test(lastTrack.url)) {
+        window.selectMusicInviteTrack(lastTrack.url, lastTrack.title);
+        document.getElementById('music-subtitle').textContent = lastTrack.sub || '';
+    } else loadSong(0);
     renderPlaylist();
     setupDrag();
 
-    if (settings.musicPlayerEnabled) {
-        player.classList.add('visible');
-    }
+    syncFloatingMusicPlayer();
 };
 
         function initCoreListeners() {
@@ -2873,18 +2691,100 @@ playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 65 : 
                 }
             });
 
-            DOMElements.sendBtn.addEventListener('click', () => isBatchMode ? addToBatch(): sendMessage());
-            DOMElements.messageInput.addEventListener('keydown', e => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault(); isBatchMode ? addToBatch(): sendMessage();
+            const input = DOMElements.messageInput;
+            const submitDraft = () => DOMElements.sendBtn.click();
+            DOMElements.sendBtn.addEventListener('click', () => isBatchMode ? addToBatch() : sendMessage());
+            let allowLineBreak = false;
+            input.addEventListener('keydown', event => {
+                if (event.key !== 'Enter') return;
+                if (event.shiftKey || event.isComposing || event.keyCode === 229) {
+                    allowLineBreak = true;
+                    setTimeout(() => { allowLineBreak = false; }, 0);
+                    return;
+                }
+                event.preventDefault();
+                if (!event.repeat) submitDraft();
+            });
+            input.addEventListener('beforeinput', event => {
+                // 部分手机键盘直接发出换行输入事件，没有 Enter 键盘事件。
+                if (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph') return;
+                if (allowLineBreak || event.isComposing || !event.cancelable) return;
+                event.preventDefault();
+                submitDraft();
+            });
+            input.addEventListener('input', () => {
+                input.style.height = 'auto';
+                input.style.height = Math.min(input.scrollHeight + 2, 120) + 'px';
+            });
+
+            const mediaToggle = document.getElementById('chat-media-toggle');
+            const mediaPanel = document.getElementById('chat-media-panel');
+            const inputArea = mediaPanel.closest('.input-area-wrapper');
+            const chatArea = inputArea.closest('.main-chat-area');
+            const chat = DOMElements.chatContainer;
+            const heightProperty = '--chat-input-area-height';
+            function syncInputAreaHeight() {
+                const height = inputArea.getBoundingClientRect().height;
+                if (!height || chatArea.style.getPropertyValue(heightProperty) === height + 'px') return;
+                const additional = document.getElementById('xv-thread');
+                const scrollport = additional && !additional.hidden ? additional : chat;
+                const atBottom = scrollport.clientHeight && scrollport.scrollHeight - scrollport.scrollTop - scrollport.clientHeight < 90;
+                chatArea.style.setProperty(heightProperty, height + 'px');
+                if (atBottom) scrollport.scrollTo({top: scrollport.scrollHeight, behavior: 'instant'});
+            }
+            if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncInputAreaHeight).observe(inputArea);
+            else window.addEventListener('resize', syncInputAreaHeight);
+            syncInputAreaHeight();
+            function setMediaOpen(open) {
+                if (mediaPanel.hidden === !open) return;
+                mediaPanel.hidden = !open;
+                mediaToggle.setAttribute('aria-expanded', String(open));
+                syncInputAreaHeight();
+            }
+            mediaToggle.addEventListener('click', () => {
+                if (!mediaPanel.hidden) {
+                    setMediaOpen(false);
+                    return;
+                }
+                input.blur();
+                document.getElementById('user-sticker-picker').classList.remove('active');
+                document.getElementById('continue-sub-btns').classList.remove('active');
+                setMediaOpen(true);
+            });
+            document.getElementById('chat-games-btn').addEventListener('click', () => {
+                setMediaOpen(false);
+                window.ChatGames?.open();
+            });
+            document.getElementById('chat-quick-survey-btn').addEventListener('click', () => {
+                setMediaOpen(false);
+                window.openQaModal('chat-fast');
+            });
+            document.getElementById('chat-music-btn').addEventListener('click', () => {
+                window.MusicPlayer?.useChatInviteTarget();
+                showChatMusicPlayer();
+            });
+            document.getElementById('chat-decision-btn').addEventListener('click', () => document.getElementById('decision-function')?.click());
+            mediaPanel.addEventListener('click', event => {
+                if (event.target.closest('button')) {
+                    if (mediaPanel.contains(document.activeElement)) mediaToggle.focus();
+                    setMediaOpen(false);
                 }
             });
-            DOMElements.messageInput.addEventListener('input', () => {
-                DOMElements.messageInput.style.height = 'auto'; DOMElements.messageInput.style.height = `${Math.min(DOMElements.messageInput.scrollHeight, 120)}px`;
+            document.addEventListener('click', event => {
+                if (!mediaPanel.contains(event.target) && !mediaToggle.contains(event.target)) setMediaOpen(false);
+            });
+            document.getElementById('combo-btn').addEventListener('click', () => setMediaOpen(false));
+            document.getElementById('continue-btn').addEventListener('click', () => setMediaOpen(false));
+            input.addEventListener('focus', () => setMediaOpen(false));
+            document.addEventListener('keydown', event => {
+                if (event.key !== 'Escape' || mediaPanel.hidden) return;
+                setMediaOpen(false);
+                mediaToggle.focus();
             });
 
 
             DOMElements.attachmentBtn.addEventListener('click', () => {
+                const conversationId = window.XavierConversations?.openConversationId();
 
                 const modal = document.createElement('div');
                 modal.className = 'modal image-upload-modal';
@@ -3043,8 +2943,14 @@ playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 65 : 
                 sendBtn.addEventListener('click',
                     () => {
                         if (currentImageData) {
+                            if (window.XavierConversations?.sendFromComposer(
+                                {sender: 'user', text: '', image: currentImageData, status: 'sent'}, conversationId
+                            )) {
+                                closeModal();
+                                return;
+                            }
 
-                            addMessage({
+                            const message = addMessage({
                                 id: Date.now(),
                                 sender: 'user',
                                 text: '',
@@ -3059,6 +2965,10 @@ playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 65 : 
                             playSound('send');
                             currentReplyTo = null;
                             updateReplyPreview();
+                            if (message.chatBlockTipId) {
+                                closeModal();
+                                return;
+                            }
                             const delayRange = settings.replyDelayMax - settings.replyDelayMin;
                             const randomDelay = settings.replyDelayMin + Math.random() * delayRange;
                             setTimeout(simulateReply, randomDelay);
@@ -3127,71 +3037,112 @@ playlist.style.top = (rect.top + (player.classList.contains('collapsed') ? 65 : 
                 }
             });
 
-            DOMElements.continueBtn.addEventListener('click', simulateReply);
+            // ========== 二级菜单：继续回复 / 打断回复 ==========
+            const continueBtn = document.getElementById('continue-btn');
+            const continueSubBtns = document.getElementById('continue-sub-btns');
+            const continueReplyBtn = document.getElementById('continue-reply-btn');
+            const shutUpBtn = document.getElementById('shutUpBtn');
+
+            if (continueBtn) {
+                continueBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (window.ChatBlock.activeBlocked()) return;
+                    const isActive = continueSubBtns.classList.contains('active');
+                    // 关闭其他弹出层
+                    document.querySelectorAll('.continue-sub-btns.active').forEach(el => {
+                        if (el !== continueSubBtns) el.classList.remove('active');
+                    });
+                    if (isActive) {
+                        continueSubBtns.classList.remove('active');
+                    } else {
+                        continueSubBtns.classList.add('active');
+                    }
+                });
+            }
+
+            if (continueReplyBtn) {
+                continueReplyBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    continueSubBtns.classList.remove('active');
+                    if (window.ChatBlock.activeBlocked()) return;
+                    simulateReply();               // 继续回复功能
+                });
+            }
+
+            if (shutUpBtn) {
+                shutUpBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    continueSubBtns.classList.remove('active');
+                    if (window.ChatBlock.activeBlocked()) return;
+                    if (typeof window.cancelPartnerReply === 'function') {
+                        window.cancelPartnerReply();
+                        showNotification('已打断对方回复', 'success', 1500);
+                    } else {
+                        // 备用打断逻辑
+                        if (window._pendingReplyTimer) {
+                            clearTimeout(window._pendingReplyTimer);
+                            window._pendingReplyTimer = null;
+                        }
+                        const tiWrapper = document.getElementById('typing-indicator-wrapper');
+                        if (tiWrapper) tiWrapper.style.display = 'none';
+                        showNotification('已打断对方回复', 'success', 1500);
+                    }
+                });
+            }
+
+            // 点击页面其他区域关闭菜单
+            document.addEventListener('click', (e) => {
+                if (continueSubBtns && !continueSubBtns.contains(e.target) && !continueBtn.contains(e.target)) {
+                    continueSubBtns.classList.remove('active');
+                }
+            });
             DOMElements.batchBtn.addEventListener('click', toggleBatchMode);
         }
 
 
 
-function _applyCollapseState(on) {
-    document.body.classList.toggle('bottom-collapse-mode', on);
-    const csToggle = document.getElementById('bottom-collapse-cs-toggle');
-    if (csToggle) csToggle.classList.toggle('active', on);
-    if (!on) {
-        const panel = document.getElementById('collapsed-extras-panel');
-        if (panel) panel.style.display = 'none';
-        const expandBtn = document.getElementById('collapse-expand-btn');
-        if (expandBtn) expandBtn.classList.remove('open');
+function initStickerUploadListeners() {
+    // 通用处理：target = 'my' 或 'partner'
+    async function handleFiles(files, target) {
+        if (!files || !files.length) return;
+
+        let added;
+        try {
+            added = await window.StickerAssets.addFiles(Array.from(files), target);
+        } catch (err) {
+            console.error('保存失败:', err);
+            if (typeof showNotification === 'function')
+                showNotification('保存失败，存储可能已满', 'error');
+            return;
+        }
+
+        if (added > 0) {
+            if (typeof showNotification === 'function')
+                showNotification(`已添加 ${added} 个${target === 'partner' ? '对方' : ''}表情`, 'success');
+            if (typeof renderComboMenu === 'function') renderComboMenu();
+            if (typeof renderReplyLibrary === 'function') renderReplyLibrary();
+        }
+    }
+
+    // ★ 快速上传 = 我的表情
+    const quick = document.getElementById('my-sticker-quick-upload');
+    if (quick && !quick._bound) {
+        quick._bound = true;
+        quick.addEventListener('change', async e => {
+            await handleFiles(e.target.files, 'my');
+            e.target.value = '';
+        });
+        console.log('✅ 我的表情上传已绑定');
+    }
+
+    // ★ 管理上传 = 对方表情
+    const manage = document.getElementById('sticker-file-input');
+    if (manage && !manage._bound) {
+        manage._bound = true;
+        manage.addEventListener('change', async e => {
+            await handleFiles(e.target.files, 'partner');
+            e.target.value = '';
+        });
+        console.log('✅ 对方表情上传已绑定');
     }
 }
-
-window._toggleBottomCollapse = function() {
-    const isOn = !document.body.classList.contains('bottom-collapse-mode');
-    if (typeof settings !== 'undefined') settings.bottomCollapseMode = isOn;
-    _applyCollapseState(isOn);
-    if (typeof throttledSaveData === 'function') throttledSaveData();
-    if (typeof showNotification === 'function')
-        showNotification(isOn ? '底部栏已收纳 — 点击 ⌃ 展开更多' : '已退出收纳模式', 'success', 2000);
-};
-
-window.toggleCollapsedExtras = function() {
-    const panel = document.getElementById('collapsed-extras-panel');
-    const btn = document.getElementById('collapse-expand-btn');
-    if (!panel) return;
-    const willOpen = panel.style.display === 'none' || panel.style.display === '';
-    panel.style.display = willOpen ? 'block' : 'none';
-    if (btn) btn.classList.toggle('open', willOpen);
-
-    function wireExtra(extraId, primaryId) {
-        const extra = document.getElementById(extraId);
-        const primary = document.getElementById(primaryId);
-        if (extra && primary && !extra._linked) {
-            extra._linked = true;
-            extra.addEventListener('click', (e) => { e.stopPropagation(); primary.click(); });
-        }
-    }
-    wireExtra('combo-btn-extra', 'combo-btn');
-    wireExtra('batch-btn-extra', 'batch-btn');
-};
-
-window.exitCollapseMode = function() {
-    if (typeof settings !== 'undefined') settings.bottomCollapseMode = false;
-    _applyCollapseState(false);
-    if (typeof throttledSaveData === 'function') throttledSaveData();
-    if (typeof showNotification === 'function') showNotification('已退出收纳模式', 'success', 2000);
-};
-
-(function initCollapseMode() {
-    function tryApply() {
-        if (typeof settings !== 'undefined') {
-            if (settings.bottomCollapseMode) _applyCollapseState(true);
-        } else {
-            setTimeout(tryApply, 300);
-        }
-    }
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', tryApply);
-    } else {
-        setTimeout(tryApply, 400);
-    }
-})();

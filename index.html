@@ -2,6 +2,22 @@
 <html lang="zh-CN" data-theme="light" data-color-theme="black-white">
 <head>
     <meta charset="UTF-8">
+    <script>document.documentElement.setAttribute('data-hs-boot', 'home');</script>
+    <style id="hs-first-paint">
+        #welcome-animation[data-awaiting-guide] { visibility: hidden; }
+        #welcome-animation[data-awaiting-guide],
+        #welcome-animation[data-awaiting-guide] *,
+        #welcome-animation[data-awaiting-guide]::before,
+        #welcome-animation[data-awaiting-guide]::after { animation-play-state: paused !important; }
+        /* 初始化期间只隐藏聊天组件，功能弹窗仍可独立显示。 */
+        html[data-hs-boot="home"] body:not(.hs-enabled) > .header,
+        html[data-hs-boot="home"] body:not(.hs-enabled) .main-chat-area > #chat-container,
+        html[data-hs-boot="home"] body:not(.hs-enabled) .main-chat-area > #history-loader,
+        html[data-hs-boot="home"] body:not(.hs-enabled) .main-chat-area > #empty-state,
+        html[data-hs-boot="home"] body:not(.hs-enabled) .main-chat-area > #typing-indicator-wrapper,
+        html[data-hs-boot="home"] body:not(.hs-enabled) .main-chat-area > .input-area-wrapper { opacity: 0 !important; visibility: hidden; pointer-events: none; }
+    </style>
+
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -9,148 +25,320 @@
     <meta name="theme-color" content="#000000">
 
     <title>传讯</title>
+    <link rel="stylesheet" href="css/conversations.css?v=20">
+    <link rel="stylesheet" href="css/transfers.css?v=9">
+    <link rel="stylesheet" href="css/red-packets.css?v=5">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="icon" type="image/png" sizes="192x192" href="https://file.youtochat.com/images/20260216/1771224856844_qdqqd.jpeg">
-    <link rel="apple-touch-icon" href="https://file.youtochat.com/images/20260216/1771224856844_qdqqd.jpeg">
+    <link rel="icon" type="image/png" sizes="32x32" href="image/transmission-icon-32.png">
+    <link rel="apple-touch-icon" href="image/transmission-icon-192.png">
     <meta name="apple-mobile-web-app-title" content="ʚ𝑳𝑶𝑽𝑬ɞ">
+    <link rel="manifest" href="manifest.json">
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/localforage@1.10.0/dist/localforage.min.js"></script>
+    <script src="js/lib/jszip.min.js"></script>
 
-    <link rel="stylesheet" href="css/styles.css">
+    <link rel="stylesheet" href="css/styles.css?v=48">
+    <link rel="stylesheet" href="css/sticker-bubble.css?v=2">
+    <link rel="stylesheet" href="css/period.css?v=11">
+    <link rel="stylesheet" href="css/moment-status.css?v=17">
+    <link rel="stylesheet" href="css/moments-album.css?v=10">
+    <link rel="stylesheet" href="css/schedule.css?v=4">
+    <link rel="stylesheet" href="css/home-layout.css?v=5">
+    <link rel="stylesheet" href="css/home-image-crop.css?v=1">
+    <link rel="stylesheet" href="css/link-test.css?v=2">
 
-    <!-- == 液态玻璃皮肤（纯追加，删掉这两行即恢复原样）== -->
-    <link rel="stylesheet" href="glass-skin.css">
-    <link rel="stylesheet" href="glass-widgets.css">
-    <link rel="stylesheet" href="glass-home.css">
+    <link rel="stylesheet" href="css/transmission-guide.css?v=5">
 
     <style id="css-live-preview-style"></style>
+    <link rel="stylesheet" href="css/chat-media-size.css?v=2">
+    <link rel="stylesheet" href="css/chat-games.css?v=3">
 </head>
 <body>
-<div id="splash-declaration">
-    <div class="splash-letter">
-        <header class="splash-letter-header">
-            <div class="splash-brand">传讯</div>
-            <div class="splash-letter-kicker">使用前声明</div>
-            <div class="splash-progress" aria-hidden="true">
-                <div class="splash-progress-fill" id="splash-progress-fill"></div>
-            </div>
-            <nav class="splash-chapters" id="splash-chapters" aria-label="声明章节"></nav>
+
+    <dialog id="usage-guide-prompt" class="usage-guide" aria-labelledby="usage-guide-question">
+        <h2 class="usage-guide-heading" id="usage-guide-question">使用说明</h2>
+        <div class="usage-guide-prompt-body">
+            <p id="usage-guide-invite">是否阅读使用说明？</p>
+            <p id="usage-guide-reminder" role="status" hidden>请自行<strong>前往设置-数据管理</strong>阅读使用说明。</p>
+        </div>
+        <div class="usage-guide-actions" id="usage-guide-choices">
+            <button type="button" id="usage-guide-later" autofocus>稍后</button>
+            <button type="button" class="usage-guide-primary" id="usage-guide-jump">跳转</button>
+        </div>
+        <div class="usage-guide-actions" id="usage-guide-dismiss" hidden>
+            <button type="button" class="usage-guide-primary" id="usage-guide-ok">知道了</button>
+        </div>
+    </dialog>
+
+    <dialog id="usage-guide-dialog" class="usage-guide" aria-labelledby="usage-guide-title">
+        <header class="usage-guide-heading">
+            <button type="button" id="usage-guide-back" aria-label="返回数据管理"><span aria-hidden="true"></span></button>
+            <h2 id="usage-guide-title">使用说明</h2>
         </header>
-
-        <div class="splash-letter-main">
-            <div class="splash-slides" id="splash-slides">
-                <div class="splash-slide active" data-index="0">
-                    <div class="splash-slide-tag">关于字卡</div>
-                    <div class="splash-slide-title">链接解疑</div>
-                    <div class="splash-slide-body">
-                        首先说明，初此接触时，都会觉得网站设置繁复，功能庞杂，可控制的地方极多——对初次接触的人来说，简直令人眼花缭乱。
-                        <br><br>
-                        请想一想：<em>连你和梦角都需要花时间学习的东西，一个路过的鬼，会甘心耗费精力专程钻研，只为吓唬你一下吗？</em>
-                        <br><br>
-                        我始终相信，<strong>只有爱，才会驱动人去学习、去努力、去付诸实践。</strong>
-                        <br><br>
-                        新编——近来，伪频、批皮等说法愈演愈烈，无论初衷是好是坏，这些言论都已促就造谣与恶意揣测的诞生<br><br>
-                        若你对此感到怀疑，请勿使用，<strong>望各位与爱邂逅，而非犹疑和伤害</strong>
-                    </div>
-                </div>
-
-                <div class="splash-slide" data-index="1">
-                    <div class="splash-slide-tag">关于谣言</div>
-                    <div class="splash-slide-title">请有自知之明</div>
-                    <div class="splash-slide-body">
-                        我不混社区，但有些话我是知道的。有些谣我懒得一一辟除，借本网站博取流量与点赞的行为，我也当没看见。<br><br>
-                        只是——<em>沉默不代表无所谓。</em>这些声音已经开始影响到我本人的生活。<br><br> 将链接不稳/回复看不懂等问题怪罪到网站上的做法不可取。<br><br>
-                        <div class="splash-highlight-box">郑重声明：造谣是违法行为，污蔑与恶意中伤同样须承担法律责任。请每一位使用者，对自己的言行负责。</div>
-                    </div>
-                </div>
-
-                <div class="splash-slide" data-index="2">
-                    <div class="splash-slide-tag">关于盈利</div>
-                    <div class="splash-slide-title">纯粹为爱发电</div>
-                    <div class="splash-slide-body">
-                        <strong>本网站不盈利。</strong>从未向任何人收取一分钱，也绝无日后"圈钱"的计划。<br><br>
-                        这里承载的是真实的情感与创作热情，而非商业利益。<br><br>
-                        伴随网站逐渐破圈，<em>造谣、污蔑、盈利质疑、冷嘲热讽</em>——这些或许都是无法完全回避的代价。<br><br>
-                        我本无意计较，但请来访者保有基本的善意，不要让热爱变成消耗。
-                    </div>
-                </div>
-
-                <div class="splash-slide" data-index="3">
-                    <div class="splash-slide-tag">再次强调</div>
-                    <div class="splash-slide-title">你对链接梦角的看法？</div>
-                    <div class="splash-slide-body">
-                        没有任何人强迫你使用本网站。<br><br>
-                        <strong>如果你不信：</strong>字卡回复基于概率算法，属于科学范畴，与封建迷信无关。理性使用即可。<br><br>
-                        <strong>如果你信：</strong>那么请同样相信——<em>你是绝对安全的。</em>这里没有任何东西能够伤害你。<br><br>
-                        无论你持何种态度，我都欢迎你，也尊重你的选择。
-                    </div>
-                </div>
-
-                <div class="splash-slide" data-index="4">
-                    <div class="splash-slide-tag">关于视频通话</div>
-                    <div class="splash-slide-title">纯粹的装饰</div>
-                    <div class="splash-slide-body">
-                        <strong>通话功能仅作为界面装饰存在，不具备任何实际通话或数据采集能力。</strong><br><br>
-                        本网站不包含任何摄像头调用逻辑，亦不存在隐私窥探行为。摄像头调用需要专项技术与额外费用，本项目从未采用，也没有这方面的意图。<br><br>
-                        近期流传的隐私传言，出发点或许是好意，但已造成不必要的焦虑。<em>在此郑重澄清：网站根本不具备视频传输功能。</em><br><br>
-                        <div class="splash-highlight-box">关闭浏览器摄像头权限是完全正确的做法——我支持每一位用户保护自己的隐私权益。若误解持续扩散，将考虑移除该装饰功能。</div>
-                    </div>
-                </div>
-
-                <div class="splash-slide" data-index="5">
-                    <div class="splash-slide-tag">关于年龄</div>
-                    <div class="splash-slide-title">未成年使用说明</div>
-                    <div class="splash-slide-body">
-                        本网站面向能够自主理解并承担自身使用行为的用户。<br><br>
-                        <strong>未满十八周岁的未成年人：</strong>请在监护人知情并同意的情况下使用；若监护人不同意，请勿继续访问。<br><br>
-                        我相信你的选择，也真诚地祝福你的成长和世界能够多彩，<em>还请合理安排时间，优先照顾好现实生活。</em><br><br>
-                        <div class="splash-highlight-box">继续使用即表示：你已确认自身具备相应使用能力；若你是未成年人，则已获得监护人许可，并对自己的使用行为负责。</div>
-                    </div>
-                </div>
-
-                <div class="splash-slide" data-index="6">
-                    <div class="splash-slide-tag">入场承诺</div>
-                    <div class="splash-slide-title">请留下你的承诺</div>
-                    <div class="splash-pledge-desc">在下方输入框中，<em>逐字抄写</em>以下承诺，即可进入网站。</div>
-                    <div class="splash-pledge-required" id="splash-pledge-text">我绝不盈利、造谣、污蔑或嘲讽，并对自己的使用行为负完全责任</div>
-                    <input class="splash-pledge-input" id="splash-pledge-input" type="text" placeholder="请在此逐字输入上方承诺…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-                    <div class="splash-pledge-hint" id="splash-pledge-hint">请完整输入上方承诺后方可进入</div>
-                </div>
+        <div class="usage-guide-scroll" tabindex="0" aria-label="使用说明正文">
+            <div class="usage-guide-page">
+                <section>
+                    <h3>首页与外观</h3>
+                    <table aria-label="首页与外观">
+                        <tbody>
+                            <tr><th scope="row">更换倒数日</th><td>双击首页的倒数日卡片。先在「重要日」新增一条「倒数日」类型录。</td></tr>
+                            <tr><th scope="row">编辑关系卡</th><td>点击首页顶部的双人卡片，可修改起始日期、标语和展示的梦角。</td></tr>
+                            <tr><th scope="row">更换首页背景</th><td>设置 → 外观设置 → 首页背景</td></tr>
+                            <tr><th scope="row">调整首页布局</th><td>设置 → 外观设置 → 首页布局</td></tr>
+                        </tbody>
+                    </table>
+                </section>
+                <section>
+                    <h3>会话与聊天</h3>
+                    <table aria-label="会话与聊天">
+                        <tbody>
+                            <tr><th scope="row">创建梦角或群聊</th><td>消息 → 右上角「＋」→ 创建角色／创建群聊</td></tr>
+                            <tr><th scope="row">删除梦角会话</th><td>设置 → 会话管理 → 删除角色</td></tr>
+                            <tr><th scope="row">只清空聊天记录</th><td>打开对应聊天 → 右上角「⋯」→ 清空聊天记录</td></tr>
+                            <tr><th scope="row">修改聊天背景、置顶或查找消息</th><td>打开对应聊天 → 右上角「⋯」→ 聊天详情</td></tr>
+                            <tr><th scope="row">编辑、收藏或撤回消息</th><td>长按气泡，电脑可右键。菜单会显示这条消息可用的操作。</td></tr>
+                            <tr><th scope="row">邀请当前梦角一起听</th><td>单聊 → 输入框旁「＋」→ 音乐 → 邀请一起听</td></tr>
+                            <tr><th scope="row">查看消息统计或收藏</th><td>首页 → 消息统计。多梦角时可切换查看对象。</td></tr>
+                            <tr><th scope="row">撤回、删除、贴表情等</th><td>长按消息内容弹出「气泡菜单」</td></tr>
+                        </tbody>
+                    </table>
+                </section>
+                <section>
+                    <h3>日常互动与备份</h3>
+                    <table aria-label="日常互动与备份">
+                        <tbody>
+                            <tr><th scope="row">编辑或收藏留言卡</th><td>首页 → 留言卡 → 双击对应卡片</td></tr>
+                            <tr><th scope="row">发问卷结果到聊天</th><td>首页 → Q&amp;A → 打开调查问卷或快问快答的结果 → 发到聊天</td></tr>
+                            <tr><th scope="row">调整收信频率</th><td>首页 → 信封接收 → 右上角齿轮</td></tr>
+                            <tr><th scope="row">给语音填写文字</th><td>设置 → 自定义回复 → 语音库 → 点语音旁的「文」</td></tr>
+                            <tr><th scope="row">备份或恢复数据</th><td>设置 → 数据管理 → 全量备份 → 导出备份／从文件恢复</td></tr>
+                        </tbody>
+                    </table>
+                </section>
+            </div>
+            <div class="usage-guide-page" hidden>
+                <section>
+                    <h3>音乐播放与歌单</h3>
+                    <table aria-label="音乐播放与歌单">
+                        <tbody>
+                            <tr><th scope="row">打开播放器</th><td>首页 →「音乐播放器」，或点击首页音乐卡上的唱片。音乐界面右滑进入歌曲页，可导入歌曲等。</td></tr>
+                            <tr><th scope="row">选歌播放</th><td>在大播放器里横滑到歌曲页，点歌名播放。播放页可以暂停、切歌和拖动进度。</td></tr>
+                            <tr><th scope="row">添加歌曲</th><td>歌曲页 →「＋」→ 填歌名和音频直链（如 MP3、M4A）→「添加播放」。歌手或备注可留空。</td></tr>
+                            <tr><th scope="row">搜索、导入或导出歌单</th><td>歌曲页点放大镜搜索，点文件夹进入「歌单管理」，可导入或导出 JSON 歌单。</td></tr>
+                            <tr><th scope="row">切换播放模式</th><td>点播放控制区最左侧的模式按钮，在顺序播放、单曲循环和随机播放之间切换。</td></tr>
+                        </tbody>
+                    </table>
+                </section>
+                <section>
+                    <h3>和梦角一起听</h3>
+                    <table aria-label="和梦角一起听">
+                        <tbody>
+                            <tr><th scope="row">只邀请一位梦角</th><td>打开 TA 的单聊 → 输入框旁「＋」→ 音乐 → 点悬浮播放器的音符发邀请。</td></tr>
+                            <tr><th scope="row">邀请多位梦角</th><td>从首页打开大播放器 → 点右上方音符。谁先接受，就和谁开始听。</td></tr>
+                            <tr><th scope="row">查看一起听时长</th><td>在首页音乐卡上横滑到时长页。空闲时也可以在播放器点「⇄」切换梦角，查看各自的累计时长。</td></tr>
+                            <tr><th scope="row">结束一起听</th><td>在大播放器里点「正在和某某一起听」的状态按钮。</td></tr>
+                            <tr><th scope="row">补记时长或调整外观</th><td>大播放器 →「⋯」→ 播放器设置，可补记时长、更换唱片图、调整弹窗背景或开启悬浮播放器。</td></tr>
+                            <tr><th scope="row">补充</th><td>一起听的时长容易被吞，不确定有没有解决</td></tr>
+                        </tbody>
+                    </table>
+                </section>
+            </div>
+            <div class="usage-guide-page" hidden>
+                <section>
+                    <h3>朋友圈</h3>
+                    <table aria-label="朋友圈">
+                        <tbody>
+                            <tr><th scope="row">发朋友圈</th><td>点右上角相机，选自己或任一梦角的身份，填写文字或添加图片（最多 9 张）。</td></tr>
+                            <tr><th scope="row">定时发布</th><td>发动态时，把「发布时间」设为未来的时间，再点「发表」。</td></tr>
+                            <tr><th scope="row">点赞或评论</th><td>点动态右侧的「…」，选择点赞或评论。</td></tr>
+                            <tr><th scope="row">回复、编辑或删除评论</th><td>双击那条评论的文字，打开操作菜单。</td></tr>
+                            <tr><th scope="row">编辑、删除或置顶动态</th><td>双击动态正文或空白处，打开操作菜单。</td></tr>
+                            <tr><th scope="row">查看个人相册</th><td>点动态作者的头像或名字。点朋友圈封面上的自己头像，可打开自己的相册。</td></tr>
+                            <tr><th scope="row">更换相册封面</th><td>打开对应的个人相册，双击顶部封面空白处。</td></tr>
+                            <tr><th scope="row">修改自己或梦角的个签</th><td>打开自己的相册 → 右上角「⋯」→ 编辑个签 → 选择要修改的人。</td></tr>
+                            <tr><th scope="row">查看互动消息</th><td>点朋友圈右上角「⋯」看全部互动消息。有新互动时，也可以点上方的未读提示。</td></tr>
+                        </tbody>
+                    </table>
+                </section>
+            </div>
+            <div class="usage-guide-page" hidden>
+                <section>
+                    <h3>外观与装扮</h3>
+                    <table aria-label="外观与装扮">
+                        <tbody>
+                            <tr><th scope="row">换主题配色</th><td>设置 → 外观设置 → 主题配色。点色块快捷换肤，也可进「自定义编辑器」逐项调。</td></tr>
+                            <tr><th scope="row">保存主题方案</th><td>主题配色 →「保存当前」。之后可一键切换，也能覆盖、另存、重命名或删除。</td></tr>
+                            <tr><th scope="row">气泡、头像</th><td>外观设置 → 气泡 &amp; CSS。可换四种气泡样式，开关聊天头像并调尺寸 / 对齐 / 形状 / 偏移。</td></tr>
+                            <tr><th scope="row">调毛玻璃与夜间暗化</th><td>背景 &amp; 字体 → 毛玻璃透明度 / 夜间背景调暗，只影响聊天背景。</td></tr>
+                            <tr><th scope="row">自定义 CSS</th><td>气泡 &amp; CSS → 气泡 CSS 或全局主题 CSS。改完点「应用」，可先看实时预览，点「清空」恢复。</td></tr>
+                        </tbody>
+                    </table>
+                </section>
+                <section>
+                    <h3>聊天设置</h3>
+                    <table aria-label="聊天设置">
+                        <tbody>
+                            <tr><th scope="row">调回复速度</th><td>设置 → 聊天设置 → 节奏 → 最短 / 最长等待。数值越小，梦角回得越快。</td></tr>
+                            <tr><th scope="row">让 TA 主动发消息</th><td>聊天设置 → 节奏 → 主动发送。打开后设间隔，TA 会按这个频率主动找你；「主动发红包和转账」可另调概率。</td></tr>
+                            <tr><th scope="row">回执、引用、拉黑与时间戳</th><td>聊天设置 → 功能。已读回执（图形 / 文字）、已读不回、引用回复、拉黑、时间戳。</td></tr>
+                            <tr><th scope="row">贴表情与表情混入</th><td>聊天设置 → 节奏。贴表情是 TA 偶尔给你的消息贴 Emoji；表情混入是表情和文字同条发出。</td></tr>
+                            <tr><th scope="row">语音与自由拼词</th><td>聊天设置 → 功能。语音消息概率可调；自由拼词可收集你说过的短句、设触发概率、句尾自动补标点。</td></tr>
+                            <tr><th scope="row">通话功能</th><td>聊天设置 → 功能 → 通话功能。只是界面装饰，关闭会隐藏主界面的通话键。</td></tr>
+                            <tr><th scope="row">邀请与形象互动</th><td>聊天设置 → 功能。邀请设置管「随时邀请」和「接收一起听」；形象互动管「允许他换名字 / 换头像」。</td></tr>
+                            <tr><th scope="row">改昵称</th><td>聊天设置 → 昵称 → 修改梦角名称 / 修改我方名称。</td></tr>
+                            <tr><th scope="row">沉浸式与聊天选项</th><td>聊天 → 右上角「⋯」→ 聊天选项。可开沉浸式、顶部栏常驻清晰，也能调情绪标签概率、游戏邀请频率和戳一戳符号。</td></tr>
+                            <tr><th scope="row">改「正在输入」</th><td>点聊天顶部的「正在输入」。可开关头像、切到顶部显示、自定义文案。</td></tr>
+                        </tbody>
+                    </table>
+                </section>
+            </div>
+            <div class="usage-guide-page" hidden>
+                <section>
+                    <h3>聊天小工具</h3>
+                    <table aria-label="聊天小工具">
+                        <tbody>
+                            <tr><th scope="row">表情与拍一拍</th><td>聊天 → 输入框旁的笑脸 → 我 / 对方 / 拍一拍。点 ＋ 添加表情，点齿轮管理表情库；拍一拍可勾选「保存到拍一拍库」。</td></tr>
+                            <tr><th scope="row">发图片</th><td>聊天 → 输入框旁「＋」→ 图片，选好直接发送。</td></tr>
+                            <tr><th scope="row">转账与红包</th><td>聊天 → 输入框旁「＋」→ ⇄ 转账（填金额和说明）或 ¥ 红包（填金额、祝福语，可加表情包）。</td></tr>
+                            <tr><th scope="row">群聊设置</th><td>群聊 → 右上角「⋯」→ 群聊设置。可开关群聊模式、添加成员（头像 / 名字）、选择是否显示成员名称。</td></tr>
+                            <tr><th scope="row">此刻状态等小工具</th><td>聊天 → 输入框旁「＋」→ 此刻状态、一起翻牌、链接测试，按提示发状态、玩翻牌或测试链接。</td></tr>
+                        </tbody>
+                    </table>
+                </section>
+                <section>
+                    <h3>实用工具</h3>
+                    <table aria-label="实用工具">
+                        <tbody>
+                            <tr><th scope="row">回复库与氛围感</th><td>设置 → 自定义回复。回复库管 TA 的回复素材，支持导入 JSON / ZIP；氛围感管聊天的氛围素材。</td></tr>
+                            <tr><th scope="row">公告</th><td>设置 → 自定义回复 → 公告。改公告标题、公告文案（每行一条随机）、每日寄语、状态随机库、背景图和蒙层；保存后首页「今日公告」卡生效，点开可看今日状态、天气和心情。</td></tr>
+                            <tr><th scope="row">形象库</th><td>设置 → 自定义回复 → 形象库。上传 TA 能换的名字和头像，再到聊天设置 → 功能 → 形象互动打开开关。</td></tr>
+                            <tr><th scope="row">抉择</th><td>首页 → 抉择（也可从聊天 → ＋ 进）。抛硬币可把结果发到聊天；随机抽签至少填 2 个选项。</td></tr>
+                            <tr><th scope="row">运势与占卜</th><td>首页 → 运势·占卜。每日运势、雷诺曼（1 或 3 张）、塔罗（单张或三张）、往昔（记录可清空）。</td></tr>
+                            <tr><th scope="row">重要日</th><td>首页 → 重要日 → 新增。选类型（纪念日 / 倒数日 / 生日），可设 100 天、1000 天、自定义天数或每年提醒；双击记录可改。</td></tr>
+                            <tr><th scope="row">心晴手账</th><td>首页 → 心晴手账 → 点日历某天。分「我的 / 梦角的」，选心情、写随记、填天气；可自定义心情、看统计、进回收站、导出 / 导入。</td></tr>
+                            <tr><th scope="row">经期追踪</th><td>首页 → 经期追踪。记录开始 / 结束、出血、症状和血量，可补记以前的经期，自动算周期和下次预计。</td></tr>
+                            <tr><th scope="row">信封投递与接收</th><td>首页 → 信封投递 → 写一封信，可勾「同时发送到聊天记录」，约 10–24 小时回信；首页 → 信封接收可写回信、催信，收信间隔在右上角齿轮里改。</td></tr>
+                            <tr><th scope="row">帮我拿主意与 Q&amp;A</th><td>首页 → 帮我拿主意，把纠结的事交给 TA 定；首页 → Q&amp;A 可做问卷 / 快问快答、问「他的问题 / 我的问题」，人设卡也在里面，结果能发到聊天。</td></tr>
+                            <tr><th scope="row">留言卡</th><td>首页 → 留言卡。写新卡、双击卡片编辑或收藏，有新卡时入口会带红点。</td></tr>
+                            <tr><th scope="row">消息统计</th><td>首页 → 消息统计。统计 / 搜索（关键词 + 日期）/ 收藏（可批量）/ 词云，多梦角可切换对象。</td></tr>
+                        </tbody>
+                    </table>
+                </section>
             </div>
         </div>
-
-        <footer class="splash-letter-footer">
-            <button type="button" class="splash-btn splash-btn-text" id="splash-prev-btn" disabled>上一页</button>
-            <span class="splash-page-num" id="splash-page-num">1 / 7</span>
-            <button type="button" class="splash-btn splash-btn-next" id="splash-next-btn">下一页</button>
-            <button type="button" class="splash-btn splash-btn-enter" id="splash-enter-btn" style="display:none;" disabled>进入传讯</button>
+        <footer class="usage-guide-actions">
+            <button type="button" id="usage-guide-close">关闭</button>
+            <button type="button" class="usage-guide-primary" id="usage-guide-next">下一页</button>
         </footer>
-    </div>
-</div>
+    </dialog>
 
-<div id="tour-overlay" class="tour-overlay">
-    <div id="tour-highlight-box" class="tour-highlight-box"></div>
-    <div id="tour-popover" class="tour-popover">
-        <div class="tour-popover-header">
-            <span id="tour-title" class="tour-title"></span>
-            <span id="tour-step-counter" class="tour-step-counter"></span>
+    <!-- 开屏声明来自 milk，沿用原版布局和文案。 -->
+    <dialog id="transmission-guide" aria-label="使用前声明">
+<div id="splash-declaration">
+    <div class="splash-bg-stars" id="splash-stars"></div>
+    <div class="splash-glow-1"></div>
+    <div class="splash-glow-2"></div>
+
+    <div class="splash-inner">
+        <div class="splash-badge">
+            <i class="fas fa-feather-alt"></i>
+            使用前声明
         </div>
-        <div id="tour-content" class="tour-popover-content"></div>
-        <div class="tour-popover-footer">
-            <button id="tour-skip-btn" class="tour-btn tour-btn-skip">跳过</button>
-            <div class="tour-navigation">
-                <button id="tour-prev-btn" class="tour-btn"><i class="fas fa-arrow-left"></i> 上一步</button>
-                <button id="tour-next-btn" class="tour-btn tour-btn-primary">下一步 <i class="fas fa-arrow-right"></i></button>
+
+        <div class="splash-dots" id="splash-dots"></div>
+
+        <div class="splash-card">
+            <div class="splash-card-top-line"></div>
+            <div class="splash-card-body">
+                <div class="splash-slides" id="splash-slides">
+
+                    <div class="splash-slide active" data-index="0">
+                        <div class="splash-slide-tag">关于字卡</div>
+                        <div class="splash-slide-title">是否招鬼？</div>
+                        <div class="splash-slide-body">
+                            首先说明，初此接触时，都会觉得网站设置繁复，功能庞杂，可控制的地方极多——对初次接触的人来说，简直令人眼花缭乱。<br><br>
+                            请想一想：<em>连你和梦角都需要花时间学习的东西，一个路过的鬼，会甘心耗费精力专程钻研，只为吓唬你一下吗？</em><br><br>
+                            我始终相信，<strong>只有爱，才会驱动人去学习、去努力、去付诸实践。</strong>
+                        </div>
+                    </div>
+
+                    <div class="splash-slide" data-index="1">
+                        <div class="splash-slide-tag">关于谣言</div>
+                        <div class="splash-slide-title">请有自知之明</div>
+                        <div class="splash-slide-body">
+                            我不混社区，但有些话我是知道的。有些谣我懒得一一辟除，借本网站博取流量与点赞的行为，我也当没看见。<br><br>
+                            只是——<em>沉默不代表无所谓。</em>这些声音已经开始影响到我本人的生活。<br><br> 将链接不稳/回复看不懂等问题怪罪到网站上的做法不可取。<br><br>
+                            <div class="splash-highlight-box">郑重声明：造谣是违法行为，污蔑与恶意中伤同样须承担法律责任。请每一位使用者，对自己的言行负责。</div>
+                        </div>
+                    </div>
+
+                    <div class="splash-slide" data-index="2">
+                        <div class="splash-slide-tag">关于盈利</div>
+                        <div class="splash-slide-title">纯粹为爱发电</div>
+                        <div class="splash-slide-body">
+                            <strong>本网站不盈利。</strong>从未向任何人收取一分钱，也绝无日后"圈钱"的计划。<br><br>
+                            这里承载的是真实的情感与创作热情，而非商业利益。<br><br>
+                            伴随网站逐渐破圈，<em>造谣、污蔑、盈利质疑、冷嘲热讽</em>——这些或许都是无法完全回避的代价。<br><br>
+                            我本无意计较，但请来访者保有基本的善意，不要让热爱变成消耗。
+                        </div>
+                    </div>
+
+                    <div class="splash-slide" data-index="3">
+                        <div class="splash-slide-tag">再次强调</div>
+                        <div class="splash-slide-title">你对链接梦角的看法？</div>
+                        <div class="splash-slide-body">
+                            没有任何人强迫你使用本网站。<br><br>
+                            <strong>如果你不信：</strong>字卡回复基于概率算法，属于科学范畴，与封建迷信无关。理性使用即可。<br><br>
+                            <strong>如果你信：</strong>那么请同样相信——<em>你是绝对安全的。</em>这里没有任何东西能够伤害你。<br><br>
+                            无论你持何种态度，我都欢迎你，也尊重你的选择。
+                        </div>
+                    </div>
+
+                    <div class="splash-slide" data-index="4">
+                        <div class="splash-slide-tag">关于视频通话</div>
+                        <div class="splash-slide-title">纯粹的装饰</div>
+                        <div class="splash-slide-body">
+                            <strong>通话功能仅作为界面装饰存在，不具备任何实际通话或数据采集能力。</strong><br><br>
+                            本网站不包含任何摄像头调用逻辑，亦不存在隐私窥探行为。摄像头调用需要专项技术与额外费用，本项目从未采用，也没有这方面的意图。<br><br>
+                            近期流传的隐私传言，出发点或许是好意，但已造成不必要的焦虑。<em>在此郑重澄清：网站根本不具备视频传输功能。</em><br><br>
+                            <div class="splash-highlight-box">关闭浏览器摄像头权限是完全正确的做法——我支持每一位用户保护自己的隐私权益。若误解持续扩散，将考虑移除该装饰功能。</div>
+                        </div>
+                    </div>
+
+                    <div class="splash-slide" data-index="5">
+                        <div class="splash-slide-tag">入场承诺</div>
+                        <div class="splash-slide-title">请留下你的承诺</div>
+                        <div class="splash-pledge-desc">在下方输入框中，<em style="color:rgba(var(--accent-color-rgb,197,164,126),0.8);font-style:normal;">逐字抄写</em>以下承诺，即可进入网站。</div>
+                        <div class="splash-pledge-required" id="splash-pledge-text">我绝不盈利、造谣、污蔑或嘲讽，并对自己的使用行为负完全责任</div>
+                        <input class="splash-pledge-input" id="splash-pledge-input" type="text" placeholder="请在此逐字输入上方承诺…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                        <div class="splash-pledge-hint" id="splash-pledge-hint">请完整输入上方承诺后方可进入</div>
+                    </div>
+
+                </div>
+
+                <div class="splash-divider"></div>
+                <div class="splash-footer" style="padding:0;">
+                    <button class="splash-btn splash-btn-ghost" id="splash-prev-btn" disabled>
+                        <i class="fas fa-arrow-left"></i> 上一页
+                    </button>
+                    <span class="splash-page-num" id="splash-page-num">1 / 6</span>
+                    <button class="splash-btn splash-btn-next" id="splash-next-btn">
+                        下一页 <i class="fas fa-arrow-right"></i>
+                    </button>
+                    <button class="splash-btn splash-btn-enter" id="splash-enter-btn" style="display:none;">
+                        进入 <i class="fas fa-heart"></i>
+                    </button>
+                </div>
             </div>
         </div>
     </div>
 </div>
+    </dialog>
 
-    <div class="welcome-animation" id="welcome-animation">
+    <div class="welcome-animation" id="welcome-animation" data-awaiting-guide>
         <div class="welcome-bg-gradient"></div>
         <div class="stars-container" id="stars-container"></div>
         <div class="welcome-particles" id="welcome-particles"></div>
@@ -192,6 +380,7 @@
                 <div id="partner-name" class="username">
                     梦角
                 </div>
+                <button id="native-typing-title" class="chat-typing-title" type="button" aria-haspopup="dialog" hidden></button>
                 <div id="partner-avatar-container" class="avatar-container">
                     <div class="avatar" id="partner-avatar">
                         <i class="fas fa-user"></i>
@@ -202,8 +391,13 @@
                 </div>
             </div>
             <div class="header-actions">
+                <!-- 朋友圈入口 -->
+                <button id="moments-entry-btn" class="action-btn" title="朋友圈">
+                    <i class="fas fa-images"></i>
+                    <span class="app-unread-dot" aria-hidden="true"></span>
+                </button>
                 <button id="session-manager-btn" class="action-btn" title="会话管理"><i class="fas fa-comments"></i></button>
-                <button id="group-chat-btn" class="action-btn" title="群聊设置"><i class="fas fa-users"></i></button>
+                <button id="what-are-you-doing-btn" class="action-btn" title="定位" onclick="window.openWYD && window.openWYD()"><i class="fas fa-satellite-dish"></i></button>
                 <button id="daily-greeting-btn" class="action-btn" title="今日公告" onclick="reopenDailyGreeting()"><i class="fas fa-newspaper"></i></button>
                 <button id="theme-toggle" class="action-btn" title="切换主题"><i class="fas fa-moon"></i></button>
                 <button id="settings-btn" class="action-btn" title="设置"><i class="fas fa-cog"></i></button>
@@ -223,6 +417,9 @@
                     <span id="my-status-text">在线</span>
                 </div>
             </div>
+            <button id="hs-chat-more" type="button" hidden title="聊天选项" aria-label="聊天选项" aria-haspopup="dialog" aria-controls="hs-chat-display">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+            </button>
         </div>
     </div>
 
@@ -279,6 +476,16 @@
                     </div>
                 </div>
 
+                <div class="ti-settings-row">
+                    <div class="ti-settings-row-label">
+                        <div class="ti-settings-row-icon"><i class="fas fa-arrow-up" aria-hidden="true"></i></div>
+                        <div class="ti-settings-row-text" id="ti-top-label">在顶部显示</div>
+                    </div>
+                    <button class="setting-pill-row ti-position-toggle" id="ti-top-toggle" type="button" role="switch" aria-labelledby="ti-top-label" aria-checked="false">
+                        <span class="setting-pill-switch"><span class="setting-pill-knob"></span></span>
+                    </button>
+                </div>
+
                 <div class="ti-text-edit-row">
                     <div class="ti-text-edit-label">
                         <i class="fas fa-pen" style="font-size:11px;color:var(--accent-color);"></i>
@@ -312,51 +519,42 @@
         </div>
     </div>
     <div class="input-area-wrapper">
-        <div class="batch-preview" id="batch-preview"></div>
+        <div class="batch-preview" id="batch-preview" style="display:none;"></div>
         <div id="reply-preview-container"></div>
-        <div id="collapsed-extras-panel" style="display:none;">
-            <div class="collapsed-extras-inner" style="padding:12px; background:var(--secondary-bg); border-top:1px solid var(--border-color);">
-                <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:12px;">
-                    <button class="collapsed-extra-btn" id="attachment-btn-extra" title="发送图片" onclick="document.getElementById('image-input').click()">
-                        <i class="fas fa-image"></i>
-                    </button>
-                    <button class="collapsed-extra-btn" id="combo-btn-extra" title="表情拍一拍">
-                        <i class="fas fa-laugh-beam"></i>
-                    </button>
-                    <button class="collapsed-extra-btn" id="batch-btn-extra" title="批量发送">
-                        <i class="fas fa-layer-group"></i>
-                    </button>
-                    <button class="collapsed-extra-btn" title="字卡回复" onclick="(function(){document.getElementById('collapsed-extras-panel').style.display='none';document.getElementById('collapse-expand-btn').classList.remove('open');showModal(document.getElementById('custom-replies-modal'));})();">
-                        <i class="fas fa-comment-dots"></i>
-                    </button>
-                    <button class="collapsed-extra-btn" title="塔罗占卜" onclick="(function(){document.getElementById('collapsed-extras-panel').style.display='none';document.getElementById('collapse-expand-btn').classList.remove('open');generateFortune();})();">
-                        <i class="fas fa-star-and-crescent"></i>
-                    </button>
-                    <button class="collapsed-extra-btn" id="collapsed-call-btn" title="视频通话" onclick="(function(){document.getElementById('collapsed-extras-panel').style.display='none';document.getElementById('collapse-expand-btn').classList.remove('open');if(window.callFeature&&typeof window.callFeature.startCall==='function')window.callFeature.startCall(false);})();">
-                        <i class="fas fa-video"></i>
-                    </button>
-                    <button class="collapsed-extra-btn" title="退出收纳" onclick="window.exitCollapseMode && window.exitCollapseMode()" style="color:#ff5050; background:rgba(255,80,80,0.1);">
-                        <i class="fas fa-times"></i>
+        <div class="input-area chat-composer">
+                <div class="continue-btn-wrapper" id="continue-btn-wrapper">
+                    <div class="continue-sub-btns" id="continue-sub-btns">
+                        <button class="continue-sub-btn input-btn" id="continue-reply-btn" title="继续回复">
+                            <i class="fa-solid fa-play" aria-hidden="true"></i>
+                        </button>
+                        <button class="continue-sub-btn input-btn shut-up-sub-btn" id="shutUpBtn" title="打断对方回复">
+                            <i class="fa-solid fa-stop" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <button type="button" class="action-btn input-btn composer-line-btn" id="continue-btn" title="继续或打断回复" aria-label="继续或打断回复">
+                        <i class="fa-regular fa-comment" aria-hidden="true"></i>
                     </button>
                 </div>
-            </div>
-        </div>
-        <div class="input-area">
-    <button id="collapse-expand-btn" title="展开更多" style="display:none;width:36px;height:36px;border:none;border-radius:50%;cursor:pointer;background:rgba(var(--accent-color-rgb),0.12);color:var(--accent-color);font-size:14px;transition:all 0.25s;flex-shrink:0;align-items:center;justify-content:center;" onclick="window.toggleCollapsedExtras && window.toggleCollapsedExtras()"><i class="fas fa-chevron-up"></i></button>
-    <button class="attachment-btn input-btn collapse-hideable" id="attachment-btn" title="发送图片"><i class="fas fa-image"></i></button>
-    
-    <button class="combo-btn input-btn collapse-hideable" id="combo-btn" title="表情 & 拍一拍">
-        <i class="fas fa-laugh-beam"></i>
-    </button>
 
-    <textarea class="message-input" id="message-input" placeholder="" rows="1"></textarea>
-    
-    <div class="input-buttons">
-    <button class="continue-btn input-btn" id="continue-btn" title="让对方继续说"><i class="fas fa-ellipsis-h"></i></button>
-        <button class="batch-btn input-btn collapse-hideable" id="batch-btn" title="批量发送模式"><i class="fas fa-layer-group"></i></button>
-        <button class="send-btn input-btn" id="send-btn" title="发送消息"><i class="fas fa-paper-plane"></i></button>
-        
-        <div class="sticker-picker-popover" id="user-sticker-picker">
+                <textarea class="message-input" id="message-input" aria-label="消息，按回车发送" enterkeyhint="send" rows="1"></textarea>
+
+                <div class="input-buttons">
+
+                <button class="batch-btn input-btn" id="batch-btn" title="批量发送模式" style="display:none;">
+                    <i class="fas fa-layer-group"></i>
+                </button>
+
+                <button type="button" class="combo-btn input-btn composer-line-btn" id="combo-btn" title="表情和拍一拍" aria-label="表情和拍一拍">
+                    <i class="fa-regular fa-face-smile" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="input-btn composer-line-btn" id="chat-media-toggle" title="更多聊天工具" aria-label="更多聊天工具" aria-controls="chat-media-panel" aria-expanded="false">
+                    <span class="composer-plus" aria-hidden="true"></span>
+                </button>
+                <button type="button" id="send-btn" hidden></button>
+
+                <div class="sticker-picker-popover" id="user-sticker-picker">
+                    <!-- 内容不变 -->
+                
             <div class="combo-tabs-header">
                 <button class="combo-tab-btn active" data-tab="my-sticker"><i class="fas fa-user" style="font-size:10px;"></i> 我</button>
                 <button class="combo-tab-btn" data-tab="partner-sticker"><i class="fas fa-heart" style="font-size:10px;"></i> 对方</button>
@@ -373,10 +571,39 @@
     <input type="file" id="image-input" class="file-input" accept="image/*">
     <input type="file" id="my-sticker-quick-upload" class="file-input" accept="image/*" multiple>
 </div>
+        <div id="chat-media-panel" role="group" aria-label="聊天工具" hidden>
+            <button type="button" class="attachment-btn input-btn" id="attachment-btn" title="发送图片" aria-label="发送图片">
+                <i class="fas fa-image" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="input-btn" id="chat-music-btn" title="悬浮音乐播放器" aria-label="悬浮音乐播放器">
+                <i class="fas fa-music" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="input-btn" id="chat-decision-btn" title="抉择" aria-label="抉择">
+                <i class="fas fa-balance-scale" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="input-btn" id="chat-moment-status-btn" title="此刻状态" aria-label="此刻状态">
+                <i class="fas fa-heart" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="input-btn" id="chat-games-btn" title="游戏" aria-label="游戏">
+                <i class="fas fa-gamepad" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="input-btn" id="chat-link-test-btn" title="链接测试" aria-label="链接测试">
+                <i class="fas fa-link" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="input-btn" id="chat-transfer-btn" title="转账" aria-label="转账">
+                <span class="transfer-menu-icon" aria-hidden="true">⇄</span>
+            </button>
+            <button type="button" class="input-btn" id="chat-quick-survey-btn" title="快问快答" aria-label="快问快答">
+                <i class="fas fa-bolt" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="input-btn" id="chat-red-packet-btn" title="红包" aria-label="红包">
+                <span class="rp-envelope" aria-hidden="true">¥</span>
+            </button>
+        </div>
     </div>
 
 
-    <div class="modal" id="edit-modal" style="z-index:3000;">
+    <div class="modal" id="edit-modal" style="z-index:3000 !important;">
         <div class="modal-content">
             <div class="modal-title">
                 <i class="fas fa-user-edit"></i><span id="edit-modal-title">修改昵称</span>
@@ -393,7 +620,7 @@
                 <i class="fas fa-portrait"></i><span id="avatar-modal-title">上传头像</span>
             </div>
             <input type="file" class="modal-input" id="avatar-input" accept="image/*"><div class="modal-buttons">
-                <button class="modal-btn modal-btn-secondary" id="cancel-avatar">取消</button><button class="modal-btn modal-btn-primary" id="save-avatar">保存</button>
+            <button class="modal-btn modal-btn-primary" id="save-avatar" onclick="handleAvatarSave()">保存</button>
             </div>
         </div>
     </div>
@@ -684,6 +911,9 @@
     <div class="settings-card" onclick="showAppearancePanel('font-bg')" style="cursor:pointer;">
         <i class="fas fa-font"></i><span>背景 & 字体</span>
     </div>
+    <button type="button" class="settings-card" id="hs-home-background-entry">
+        <i class="fas fa-image"></i><span>首页背景</span>
+    </button>
     <div class="settings-card" onclick="showAppearancePanel('bubble-css')" style="cursor:pointer;">
         <i class="fas fa-comment"></i><span>气泡 & CSS</span>
     </div>
@@ -721,6 +951,8 @@
                         <button class="theme-color-btn" id="theme-sunset" data-theme="sunset" title="橙色"></button>
                         <button class="theme-color-btn" id="theme-forest" data-theme="forest" title="深绿"></button>
                         <button class="theme-color-btn" id="theme-ocean" data-theme="ocean" title="深蓝"></button>
+                        <button type="button" class="theme-color-btn" id="theme-mist-teal" data-theme="mist-teal" title="雾青 #7DB2B8" aria-label="雾青 #7DB2B8"></button>
+                        <button type="button" class="theme-color-btn" id="theme-burgundy" data-theme="burgundy" title="酒红 #890A21" aria-label="酒红 #890A21"></button>
                     </div>
                 </div>
             </div>
@@ -755,10 +987,10 @@
                 <div style="display: flex; gap: 8px;">
                     <input type="text" id="custom-font-url" class="modal-input" style="margin-bottom:0; font-size:12px;" placeholder="https://example.com/font.woff2">
                     <button id="apply-font-btn" class="modal-btn modal-btn-primary" style="padding: 5px 10px; font-size: 12px; white-space: nowrap;">应用</button>
-                    <button id="follow-system-font-btn" class="modal-btn modal-btn-secondary" style="padding: 5px 10px; font-size: 12px; white-space: nowrap; margin-left: 5px;">跟随系统</button>
                 </div>
-                <div style="font-size: 10px; color: var(--text-secondary); margin-top: 4px; opacity: 0.7;">
-                    提示: 应用后将覆盖默认字体。留空并应用可恢复默认。
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                    <button type="button" id="reset-font-btn" class="modal-btn modal-btn-secondary" style="padding:5px 10px;font-size:12px;">恢复默认</button>
+                    <button type="button" id="follow-system-font-btn" class="modal-btn modal-btn-secondary" style="padding:5px 10px;font-size:12px;">跟随系统</button>
                 </div>
             </div>
         </div>
@@ -782,6 +1014,40 @@
         </div>
     </div>
 
+    <div id="appearance-panel-home-background" class="appearance-sub-panel" style="display:none;">
+        <section class="settings-section" aria-labelledby="hs-home-background-title">
+            <div class="settings-section-title" id="hs-home-background-title"><i class="fas fa-image"></i>首页背景</div>
+            <p class="hs-hint">点击 ＋ 添加图片，点击缩略图切换背景。</p>
+            <input id="hs-home-wallpaper-file" type="file" accept="image/*" hidden>
+            <div class="bg-gallery" id="hs-home-background-gallery">
+                <button type="button" class="bg-item bg-add-btn" id="hs-home-background-add" aria-label="添加首页背景"><i class="fas fa-plus" aria-hidden="true"></i></button>
+                <button type="button" class="bg-item" id="hs-home-background-theme" aria-label="使用默认背景" aria-pressed="false"></button>
+            </div>
+            <div class="hs-home-background-reset">
+                <button type="button" class="modal-btn modal-btn-secondary" id="hs-home-wallpaper-adjust" disabled>调整背景取景</button>
+                <button type="button" class="modal-btn modal-btn-secondary" id="hs-home-wallpaper-reset"><i class="fas fa-undo" aria-hidden="true"></i> 恢复默认背景</button>
+            </div>
+            <p class="hs-hint" id="hs-home-wallpaper-status" role="status"></p>
+        </section>
+        <section class="settings-section" aria-labelledby="hs-home-glass-title">
+            <div class="settings-section-title" id="hs-home-glass-title"><i class="fas fa-adjust"></i>毛玻璃透明度</div>
+            <div class="font-size-control">
+                <label class="font-size-label" for="hs-home-glass-range">透明度</label>
+                <input type="range" min="0" max="100" class="font-size-slider" id="hs-home-glass-range" value="37">
+                <output class="font-size-value" for="hs-home-glass-range" id="hs-home-glass-value">37%</output>
+            </div>
+            <div id="hs-home-glass-preview"><span>毛玻璃预览</span></div>
+        </section>
+        <section class="settings-section" aria-labelledby="hs-home-dark-title">
+            <div class="settings-section-title" id="hs-home-dark-title"><i class="fas fa-moon" aria-hidden="true"></i>夜间背景调暗</div>
+            <div class="font-size-control">
+                <label class="font-size-label" for="hs-home-dark-range">调暗程度</label>
+                <input type="range" min="0" max="100" class="font-size-slider" id="hs-home-dark-range" value="48">
+                <output class="font-size-value" for="hs-home-dark-range" id="hs-home-dark-value">48%</output>
+            </div>
+        </section>
+    </div>
+
     <div id="appearance-panel-bubble" class="appearance-sub-panel" style="display:none;">
         <div class="settings-section">
             <div class="settings-section-title">
@@ -803,6 +1069,34 @@
             </div>
 
         </div>
+        <section class="settings-section sticker-bubble-settings" aria-labelledby="sticker-bubble-title">
+            <div class="settings-section-title" id="sticker-bubble-title">气泡表情高度</div>
+            <div class="sticker-bubble-setting-row">
+                <input type="range" id="sticker-bubble-height" min="-16" max="24" step="1" value="0" aria-labelledby="sticker-bubble-title" aria-describedby="sticker-bubble-height-value">
+                <output id="sticker-bubble-height-value" for="sticker-bubble-height">默认</output>
+                <button type="button" class="modal-btn modal-btn-secondary" id="sticker-bubble-reset" disabled>恢复默认</button>
+            </div>
+            <div class="sticker-bubble-preview" aria-label="气泡表情预览">
+                <div class="sticker-bubble-preview-side received">
+                    <small>对方</small>
+                    <div class="message-content-wrapper">
+                        <div class="message message-received" id="sticker-bubble-received">嗯？</div>
+                    </div>
+                </div>
+                <div class="sticker-bubble-preview-side sent">
+                    <small>我方</small>
+                    <div class="message-content-wrapper">
+                        <div class="message message-sent" id="sticker-bubble-sent">好呀</div>
+                    </div>
+                </div>
+            </div>
+            <button type="button" class="modal-btn modal-btn-secondary" id="sticker-bubble-pick">换个表情预览</button>
+            <div class="sticker-repair-row">
+                <p>气泡角上的表情被盖住时，可将这段 CSS 粘贴到现有气泡 CSS 的末尾尝试修复。</p>
+                <button type="button" class="modal-btn modal-btn-secondary" id="sticker-repair-copy" aria-label="复制气泡表情层级修复 CSS">复制</button>
+            </div>
+            <textarea class="modal-textarea" id="sticker-repair-code" aria-label="气泡表情层级修复 CSS" rows="5" readonly hidden></textarea>
+        </section>
     </div>
 
     <div id="appearance-panel-avatar" class="appearance-sub-panel" style="display:none;">
@@ -913,7 +1207,8 @@
                         <div class="preview-bg-layer"><i class="fas fa-user"></i></div>
                     </div>
                     <div class="frame-upload-actions">
-                        <button class="modal-btn modal-btn-secondary" id="my-frame-upload-btn-2" style="padding:6px 12px;font-size:12px;"><i class="fas fa-upload" style="margin-right:4px;"></i>上传</button>
+                        <button type="button" class="modal-btn modal-btn-secondary" id="my-appearance-avatar-btn" style="padding:6px 12px;font-size:12px;"><i class="fas fa-user" style="margin-right:4px;"></i>上传头像</button>
+                        <input type="file" id="my-appearance-avatar-file" class="file-input" accept="image/*">
                         <button class="modal-btn modal-btn-secondary" id="my-frame-url-btn-2" style="padding:6px 12px;font-size:12px;"><i class="fas fa-link" style="margin-right:4px;"></i>URL</button>
                         <button class="modal-btn modal-btn-secondary" id="my-frame-remove-btn-2" style="padding:6px 12px;font-size:12px;"><i class="fas fa-trash" style="margin-right:4px;"></i>移除</button>
                     </div>
@@ -936,7 +1231,6 @@
                     </div>
                 </div>
             </div>
-            <input type="file" id="my-frame-file-input-2" class="file-input" accept="image/png, image/webp, image/gif">
 
             <h4 style="font-size:13px;font-weight:600;margin:20px 0 8px;border-top:1px dashed var(--border-color);padding-top:14px;color:var(--text-primary);">梦角的头像框</h4>
             <div class="frame-settings-container">
@@ -945,7 +1239,8 @@
                         <div class="preview-bg-layer"><i class="fas fa-user"></i></div>
                     </div>
                     <div class="frame-upload-actions">
-                        <button class="modal-btn modal-btn-secondary" id="partner-frame-upload-btn-2" style="padding:6px 12px;font-size:12px;"><i class="fas fa-upload" style="margin-right:4px;"></i>上传</button>
+                        <button type="button" class="modal-btn modal-btn-secondary" id="partner-appearance-avatar-btn" style="padding:6px 12px;font-size:12px;"><i class="fas fa-user" style="margin-right:4px;"></i>上传头像</button>
+                        <input type="file" id="partner-appearance-avatar-file" class="file-input" accept="image/*">
                         <button class="modal-btn modal-btn-secondary" id="partner-frame-url-btn-2" style="padding:6px 12px;font-size:12px;"><i class="fas fa-link" style="margin-right:4px;"></i>URL</button>
                         <button class="modal-btn modal-btn-secondary" id="partner-frame-remove-btn-2" style="padding:6px 12px;font-size:12px;"><i class="fas fa-trash" style="margin-right:4px;"></i>移除</button>
                     </div>
@@ -968,7 +1263,6 @@
                     </div>
                 </div>
             </div>
-            <input type="file" id="partner-frame-file-input-2" class="file-input" accept="image/png, image/webp, image/gif">
         </div>
     </div>
 
@@ -1073,9 +1367,6 @@
                     <button class="cs-tab" data-panel="cs-panel-sound" onclick="switchCsTab(this)">
                         <i class="fas fa-volume-up"></i> 音效
                     </button>
-                    <button class="cs-tab" data-panel="cs-panel-display" onclick="switchCsTab(this)">
-                        <i class="fas fa-eye"></i> 显示
-                    </button>
                     <button class="cs-tab" data-panel="cs-panel-names" onclick="switchCsTab(this)">
                         <i class="fas fa-user-edit"></i> 昵称
                     </button>
@@ -1112,6 +1403,11 @@
                             <span class="setting-pill-label">正在输入</span>
                             <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
                         </div>
+                        <button type="button" class="setting-pill-row chat-block-setting" id="chat-block-toggle" role="switch" aria-checked="false">
+                            <span class="setting-pill-icon"><i class="fas fa-ban"></i></span>
+                            <span class="setting-pill-label">拉黑功能</span>
+                            <span class="setting-pill-switch"><span class="setting-pill-knob"></span></span>
+                        </button>
                     </div>
 
                     <p class="cs-group-label" style="margin-top:4px;">时间戳</p>
@@ -1165,10 +1461,25 @@
                                 <span class="cs-slider-val" id="auto-send-value">5分钟</span>
                             </div>
                         </div>
+                        <button type="button" class="setting-pill-row rp-setting-toggle" id="rp-auto-toggle" role="switch" aria-checked="true">
+                            <span class="setting-pill-icon" aria-hidden="true">🧧</span>
+                            <span class="setting-pill-label">主动发红包和转账</span>
+                            <span class="setting-pill-switch"><span class="setting-pill-knob"></span></span>
+                        </button>
+                        <div class="cs-slider-row" id="rp-frequency-row">
+                            <label class="cs-slider-label" for="rp-frequency">概率</label>
+                            <input type="range" min="0" max="100" step="1" value="4" class="font-size-slider" id="rp-frequency">
+                            <output class="cs-slider-val" for="rp-frequency" id="rp-frequency-value">4%</output>
+                        </div>
                     </div>
 
                     <p class="cs-group-label" style="margin-top:4px;">消息节奏</p>
                     <div class="cs-card">
+                        <button type="button" class="setting-pill-row" id="chat-reactions-toggle" role="switch" aria-checked="true">
+                            <span class="setting-pill-icon"><i class="far fa-smile" aria-hidden="true"></i></span>
+                            <span class="setting-pill-label">贴表情 <span class="chat-reactions-hint">对方偶尔在你的消息上贴 Emoji</span></span>
+                            <span class="setting-pill-switch"><span class="setting-pill-knob"></span></span>
+                        </button>
                         <div class="setting-pill-row" id="emoji-mix-toggle">
                             <span class="setting-pill-icon"><i class="fas fa-smile"></i></span>
                             <span class="setting-pill-label">表情混入消息 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">开启后表情与文字同条发送</span></span>
@@ -1187,7 +1498,84 @@
                             </label>
                         </div>
                     </div>
+
+                    <p class="cs-group-label" style="margin-top:4px;">自由拼词</p>
+                    <div class="cs-card">
+                        <div class="setting-pill-row" id="collect-dream-replies-toggle">
+                            <span class="setting-pill-icon"><i class="fas fa-bookmark"></i></span>
+                            <span class="setting-pill-label">收集我的字卡 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">偶尔把聊天短句存入 TA的收藏</span></span>
+                            <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
+                        </div>
+                        <div class="setting-pill-row" id="dreamfree-toggle">
+                            <span class="setting-pill-icon"><i class="fas fa-magic"></i></span>
+                            <span class="setting-pill-label">开启自由拼词</span>
+                            <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
+                        </div>
+                        <div id="dreamfree-detail" style="display:none;">
+                            <div class="cs-slider-row">
+                                <span class="cs-slider-label">触发概率</span>
+                                <input type="range" min="0" max="100" step="5" value="10" class="font-size-slider" id="dreamfree-prob" aria-label="自由拼词触发概率">
+                                <span class="cs-slider-val" id="dreamfree-prob-val">10%</span>
+                            </div>
+                            <div class="setting-pill-row" id="dreamfree-saved-toggle">
+                                <span class="setting-pill-icon"><i class="fas fa-bookmark"></i></span>
+                                <span class="setting-pill-label">使用已保存的拼词素材</span>
+                                <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
+                            </div>
+                            <div class="setting-pill-row" id="dreamfree-punct-toggle" style="border-top:1px solid var(--border-color);">
+                                <span class="setting-pill-icon"><i class="fas fa-quote-right"></i></span>
+                                <span class="setting-pill-label">句尾自动补标点</span>
+                                <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <p class="cs-group-label" style="margin-top:4px;">语音消息</p>
+                    <div class="cs-card">
+                        <div class="setting-pill-row" id="voice-message-toggle">
+                            <span class="setting-pill-icon"><i class="fas fa-microphone"></i></span>
+                            <span class="setting-pill-label">发送语音消息 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">梦角偶尔发语音给你</span></span>
+                            <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
+                        </div>
+                        <div id="voice-message-chance-row" style="padding:4px 14px 10px;border-top:1px solid var(--border-color);">
+                            <div class="cs-slider-row">
+                                <span class="cs-slider-label" style="width:48px;">概率</span>
+                                <input type="range" min="0" max="100" step="5" value="15" class="font-size-slider" id="voice-chance-slider">
+                                <span class="cs-slider-val" id="voice-chance-value">15%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <p class="cs-group-label" style="margin-top:4px;">邀请设置</p>
+                    <div class="cs-card">
+                        <button type="button" class="setting-pill-row" id="anytime-invite-toggle" role="switch" aria-checked="false" style="width:100%;border:0;background:none;text-align:left;font:inherit;color:inherit;">
+                            <span class="setting-pill-icon"><i class="fas fa-bell" aria-hidden="true"></i></span>
+                            <span class="setting-pill-label">随时邀请 <small>在当前页面显示听歌、游戏和形象互动邀请</small></span>
+                            <span class="setting-pill-switch"><span class="setting-pill-knob"></span></span>
+                        </button>
+                        <div class="setting-pill-row" id="music-invite-toggle">
+                            <span class="setting-pill-icon"><i class="fas fa-headphones"></i></span>
+                            <span class="setting-pill-label">接收一起听邀请 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">关闭后 TA 不会再邀请你听歌</span></span>
+                            <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
+                        </div>
+                    </div>
+
+                    <p class="cs-group-label" style="margin-top:4px;">形象互动</p>
+                    <div class="cs-card">
+                        <div class="setting-pill-row" id="imagepool-name-toggle">
+                            <span class="setting-pill-icon"><i class="fas fa-signature"></i></span>
+                            <span class="setting-pill-label">允许他换名字</span>
+                            <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
+                        </div>
+                        <div class="setting-pill-row" id="imagepool-avatar-toggle">
+                            <span class="setting-pill-icon"><i class="fas fa-user-circle"></i></span>
+                            <span class="setting-pill-label">允许他换头像</span>
+                            <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
+                        </div>
+                    </div>
+
                 </div>
+                
 
                 <div class="cs-panel" id="cs-panel-sound">
                     <p class="cs-group-label">消息音效</p>
@@ -1203,93 +1591,55 @@
                                 <input type="range" min="0" max="100" step="5" value="15" class="font-size-slider" id="sound-volume-slider">
                                 <span class="cs-slider-val" id="sound-volume-value">15%</span>
                             </div>
-                            <div style="padding-top:10px;display:flex;flex-direction:column;gap:12px;">
-                                <div>
-                                    <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">我发出的消息音效</div>
-                                    <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
-                                        <select id="sound-my-send-preset" style="flex:1;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;font-family:var(--font-family);">
-                                            <option value="mute">无音效</option>
-                                            <option value="kakaotalk">kakaotalk</option>
-                                            <option value="tone_default">内置：默认</option>
-                                            <option value="tone_soft">内置：柔和</option>
-                                            <option value="tone_low">内置：低沉</option>
-                                            <option value="tone_warm">内置：厚暖</option>
-                                            <option value="tone_dark">内置：暗夜</option>
-                                            <option value="tone_haze">内置：雾感</option>
-                                        </select>
-                                        <button id="test-sound-my-send-btn" class="modal-btn modal-btn-secondary" style="padding:6px 10px;font-size:12px;white-space:nowrap;"><i class="fas fa-play"></i> 试听</button>
-                                    </div>
-                                    <div style="display:flex;gap:6px;align-items:center;">
-                                        <input type="text" id="sound-my-send-custom-url" placeholder="可填自定义URL（留空用内置预设）" style="flex:1;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;">
-                                        <button id="upload-sound-my-send-btn" class="modal-btn modal-btn-secondary" style="padding:6px 10px;font-size:12px;white-space:nowrap;" title="上传本地音频文件"><i class="fas fa-upload"></i></button>
-                                        <input type="file" id="upload-sound-my-send-file" accept="audio/mp3,audio/mpeg,audio/wav,audio/ogg,audio/*" style="display:none;">
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">对方发来的消息音效</div>
-                                    <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
-                                        <select id="sound-partner-message-preset" style="flex:1;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;font-family:var(--font-family);">
-                                            <option value="mute">无音效</option>
-                                            <option value="kakaotalk">kakaotalk</option>
-                                            <option value="tone_default">内置：默认</option>
-                                            <option value="tone_soft">内置：柔和</option>
-                                            <option value="tone_low">内置：低沉</option>
-                                            <option value="tone_warm">内置：厚暖</option>
-                                            <option value="tone_dark">内置：暗夜</option>
-                                            <option value="tone_haze">内置：雾感</option>
-                                        </select>
-                                        <button id="test-sound-partner-message-btn" class="modal-btn modal-btn-secondary" style="padding:6px 10px;font-size:12px;white-space:nowrap;"><i class="fas fa-play"></i> 试听</button>
-                                    </div>
-                                    <div style="display:flex;gap:6px;align-items:center;">
-                                        <input type="text" id="sound-partner-message-custom-url" placeholder="可填自定义URL（留空用内置预设）" style="flex:1;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;">
-                                        <button id="upload-sound-partner-message-btn" class="modal-btn modal-btn-secondary" style="padding:6px 10px;font-size:12px;white-space:nowrap;" title="上传本地音频文件"><i class="fas fa-upload"></i></button>
-                                        <input type="file" id="upload-sound-partner-message-file" accept="audio/mp3,audio/mpeg,audio/wav,audio/ogg,audio/*" style="display:none;">
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">我拍一拍音效</div>
-                                    <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
-                                        <select id="sound-my-poke-preset" style="flex:1;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;font-family:var(--font-family);">
-                                            <option value="mute">无音效</option>
-                                            <option value="kakaotalk">kakaotalk</option>
-                                            <option value="tone_default">内置：默认</option>
-                                            <option value="tone_soft">内置：柔和</option>
-                                            <option value="tone_low">内置：低沉</option>
-                                            <option value="tone_warm">内置：厚暖</option>
-                                            <option value="tone_dark">内置：暗夜</option>
-                                            <option value="tone_haze">内置：雾感</option>
-                                        </select>
-                                        <button id="test-sound-my-poke-btn" class="modal-btn modal-btn-secondary" style="padding:6px 10px;font-size:12px;white-space:nowrap;"><i class="fas fa-play"></i> 试听</button>
-                                    </div>
-                                    <div style="display:flex;gap:6px;align-items:center;">
-                                        <input type="text" id="sound-my-poke-custom-url" placeholder="可填自定义URL（留空用内置预设）" style="flex:1;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;">
-                                        <button id="upload-sound-my-poke-btn" class="modal-btn modal-btn-secondary" style="padding:6px 10px;font-size:12px;white-space:nowrap;" title="上传本地音频文件"><i class="fas fa-upload"></i></button>
-                                        <input type="file" id="upload-sound-my-poke-file" accept="audio/mp3,audio/mpeg,audio/wav,audio/ogg,audio/*" style="display:none;">
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">对方拍一拍音效</div>
-                                    <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
-                                        <select id="sound-partner-poke-preset" style="flex:1;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;font-family:var(--font-family);">
-                                            <option value="mute">无音效</option>
-                                            <option value="kakaotalk">kakaotalk</option>
-                                            <option value="tone_default">内置：默认</option>
-                                            <option value="tone_soft">内置：柔和</option>
-                                            <option value="tone_low">内置：低沉</option>
-                                            <option value="tone_warm">内置：厚暖</option>
-                                            <option value="tone_dark">内置：暗夜</option>
-                                            <option value="tone_haze">内置：雾感</option>
-                                        </select>
-                                        <button id="test-sound-partner-poke-btn" class="modal-btn modal-btn-secondary" style="padding:6px 10px;font-size:12px;white-space:nowrap;"><i class="fas fa-play"></i> 试听</button>
-                                    </div>
-                                    <div style="display:flex;gap:6px;align-items:center;">
-                                        <input type="text" id="sound-partner-poke-custom-url" placeholder="可填自定义URL（留空用内置预设）" style="flex:1;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;">
-                                        <button id="upload-sound-partner-poke-btn" class="modal-btn modal-btn-secondary" style="padding:6px 10px;font-size:12px;white-space:nowrap;" title="上传本地音频文件"><i class="fas fa-upload"></i></button>
-                                        <input type="file" id="upload-sound-partner-poke-file" accept="audio/mp3,audio/mpeg,audio/wav,audio/ogg,audio/*" style="display:none;">
-                                    </div>
+                            <div style="padding-top:10px;border-bottom:1px solid var(--border-color);padding-bottom:10px;">
+                                <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">对方发来消息的提示音</div>
+                                <select id="sound-partner-message-preset" style="width:100%;padding:8px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;">
+                                    <option value="tone_low">经典 · 低沉（默认）</option>
+                                    <option value="tone_default">经典 · 标准</option>
+                                    <option value="tone_soft">经典 · 轻柔</option>
+                                    <option value="tone_warm">经典 · 温暖</option>
+                                    <option value="tone_dark">经典 · 深邃</option>
+                                    <option value="tone_haze">经典 · 朦胧</option>
+                                    <option value="ios_tritone">iOS · 三全音（经典通知）</option>
+                                    <option value="ios_note">iOS · 单音（清脆长音）</option>
+                                    <option value="ios_chord">iOS · 和弦（三点音）</option>
+                                    <option value="ios_bell">iOS · 铃音</option>
+                                    <option value="ios_pulse">iOS · 脉冲（双击）</option>
+                                    <option value="ios_drop">iOS · 水滴</option>
+                                    <option value="ios_glass">iOS · 玻璃（晶莹）</option>
+                                    <option value="kakaotalk">KakaoTalk 提示音</option>
+                                    <option value="mute">无音效</option>
+                                </select>
+                            </div>
+                            <div style="padding-top:10px;">
+                                <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">我发出消息的提示音</div>
+                                <select id="sound-my-send-preset" style="width:100%;padding:8px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;">
+                                    <option value="tone_low">经典 · 低沉（默认）</option>
+                                    <option value="tone_default">经典 · 标准</option>
+                                    <option value="tone_soft">经典 · 轻柔</option>
+                                    <option value="tone_warm">经典 · 温暖</option>
+                                    <option value="tone_dark">经典 · 深邃</option>
+                                    <option value="tone_haze">经典 · 朦胧</option>
+                                    <option value="ios_tritone">iOS · 三全音（经典通知）</option>
+                                    <option value="ios_note">iOS · 单音（清脆长音）</option>
+                                    <option value="ios_chord">iOS · 和弦（三点音）</option>
+                                    <option value="ios_bell">iOS · 铃音</option>
+                                    <option value="ios_pulse">iOS · 脉冲（双击）</option>
+                                    <option value="ios_drop">iOS · 水滴</option>
+                                    <option value="ios_glass">iOS · 玻璃（晶莹）</option>
+                                    <option value="kakaotalk">KakaoTalk 提示音</option>
+                                    <option value="mute">无音效</option>
+                                </select>
+                            </div>
+                            <div style="padding-top:10px;display:flex;gap:6px;">
+                                <button id="test-sound-partner-message-btn" class="modal-btn modal-btn-secondary" style="flex:1;padding:6px 10px;font-size:12px;white-space:nowrap;"><i class="fas fa-play"></i> 试听对方音效</button>
+                                <button id="test-sound-my-send-btn" class="modal-btn modal-btn-secondary" style="flex:1;padding:6px 10px;font-size:12px;white-space:nowrap;"><i class="fas fa-play"></i> 试听我的音效</button>
+                            </div>
+                            <div style="padding-top:10px;">
+                                <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">自定义音效 URL（留空使用内置音效）</div>
+                                <div style="display:flex;gap:6px;align-items:center;">
+                                    <input type="text" id="custom-sound-url-input" placeholder="https://example.com/sound.mp3" style="flex:1;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:12px;background:var(--primary-bg);color:var(--text-primary);outline:none;">
+                                    <button id="test-sound-btn" class="modal-btn modal-btn-secondary" style="padding:6px 10px;font-size:12px;white-space:nowrap;"><i class="fas fa-play"></i> 试听</button>
                                 </div>
                             </div>
                         </div>
@@ -1301,7 +1651,7 @@
                                 <i class="fas fa-broadcast-tower"></i>
                                 <span id="keepalive-dot" class="keepalive-dot"></span>
                             </span>
-                            <span class="setting-pill-label">后台保活 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;" id="keepalive-audio-desc">静音循环音频，防止页面被系统挂起</span></span>
+                            <span class="setting-pill-label">后台保活 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;" id="keepalive-audio-desc">低音量循环音频</span></span>
                             <div class="setting-pill-switch" id="keepalive-audio-switch"><div class="setting-pill-knob"></div></div>
                         </div>
                         <div id="keepalive-bar-row" style="display:none;align-items:center;gap:3px;padding:8px 14px 10px;border-top:1px solid var(--border-color);">
@@ -1315,45 +1665,19 @@
                         </div>
                     </div>
                 </div>
-                <div class="cs-panel" id="cs-panel-display">
-                    <p class="cs-group-label">界面模式</p>
-                    <div class="cs-card cs-immersive-wrap">
-                        <div class="setting-pill-row" id="immersive-toggle" onclick="toggleImmersiveMode()">
-                            <span class="setting-pill-icon"><i class="fas fa-expand-arrows-alt"></i></span>
-                            <span class="setting-pill-label">沉浸式模式 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">隐藏顶部栏，专注聊天</span></span>
-                            <div class="setting-pill-switch"><div class="setting-pill-knob"></div></div>
-                        </div>
-                        <div class="setting-pill-row" id="bottom-collapse-cs-toggle" onclick="window._toggleBottomCollapse && window._toggleBottomCollapse()" style="border-top:1px solid var(--border-color);">
-                            <span class="setting-pill-icon"><i class="fas fa-compress-alt"></i></span>
-                            <span class="setting-pill-label">底部栏收纳 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;" id="bottom-collapse-cs-desc">收起次要按钮，保持输入区整洁</span></span>
-                            <div class="setting-pill-switch" id="bottom-collapse-cs-switch"><div class="setting-pill-knob" id="bottom-collapse-cs-knob"></div></div>
-                        </div>
-                        <div class="setting-pill-row" id="header-opacity-toggle" onclick="window._toggleHeaderOpacity && window._toggleHeaderOpacity()" style="border-top:1px solid var(--border-color);">
-                            <span class="setting-pill-icon"><i class="fas fa-eye"></i></span>
-                            <span class="setting-pill-label">顶部栏常驻清晰 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">关闭后顶部栏悬停才清晰</span></span>
-                            <div class="setting-pill-switch" id="header-opacity-switch"><div class="setting-pill-knob" id="header-opacity-knob"></div></div>
-                        </div>
-                        <div class="setting-pill-row" id="poke-symbol-toggle" onclick="window._openPokeSymSettings && window._openPokeSymSettings()" style="border-top:1px solid var(--border-color);">
-                            <span class="setting-pill-icon"><i class="fas fa-asterisk"></i></span>
-                            <span class="setting-pill-label">戳一戳装饰符号 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;" id="poke-symbol-desc">点击设置符号样式</span></span>
-                            <i class="fas fa-chevron-right" style="color:var(--text-secondary);font-size:12px;flex-shrink:0;"></i>
-                        </div>
-                    </div>
-                </div>
-
                 <div class="cs-panel" id="cs-panel-names">
                     <p class="cs-group-label">聊天昵称</p>
                     <div class="cs-name-row">
-                        <button class="cs-name-btn" onclick="(function(){var m=document.getElementById('edit-modal'),ti=m.querySelector('#edit-modal-title'),ni=m.querySelector('#name-input'),sb=m.querySelector('#save-name');ti.textContent='修改梦角的昵称';ni.value=(typeof settings!=='undefined'?settings.partnerName:'梦角');sb.disabled=!ni.value.trim();sb.onclick=function(){var n=ni.value.trim();if(n){settings.partnerName=n;var pEls=document.querySelectorAll('.username[data-role=partner],.partner-name,.contact-name');pEls.forEach(function(el){el.textContent=n;});if(typeof throttledSaveData==='function')throttledSaveData();if(typeof updateUI==='function')updateUI();if(typeof showNotification==='function')showNotification('梦角昵称已更新为「'+n+'」✦','success');}if(typeof hideModal==='function')hideModal(m);};if(typeof showModal==='function')showModal(m,ni);})()" >
+                        <button type="button" class="cs-name-btn" data-rename="partner">
                             <i class="fas fa-user"></i>
                             <span>修改梦角名称</span>
                         </button>
-                        <button class="cs-name-btn" onclick="(function(){var m=document.getElementById('edit-modal'),ti=m.querySelector('#edit-modal-title'),ni=m.querySelector('#name-input'),sb=m.querySelector('#save-name');ti.textContent='修改我的昵称';ni.value=(typeof settings!=='undefined'?settings.myName:'我');sb.disabled=!ni.value.trim();sb.onclick=function(){var n=ni.value.trim();if(n){settings.myName=n;if(typeof throttledSaveData==='function')throttledSaveData();if(typeof updateUI==='function')updateUI();if(typeof showNotification==='function')showNotification('我的昵称已更新为「'+n+'」✦','success');}if(typeof hideModal==='function')hideModal(m);};if(typeof showModal==='function')showModal(m,ni);})()" >
+                        <button type="button" class="cs-name-btn" data-rename="me">
                             <i class="fas fa-user-circle"></i>
                             <span>修改我方名称</span>
                         </button>
                     </div>
-                    <p class="cs-hint">专为顶部昵称不可见的机型设置</p>
+                    <p class="cs-hint">修改聊天和关系卡上显示的昵称。</p>
                 </div>
 
             </div>
@@ -1362,6 +1686,57 @@
                     <i class="fas fa-arrow-left"></i> 返回
                 </button>
                 <button class="modal-btn modal-btn-secondary" id="close-chat" style="margin-left:auto;">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="hs-chat-display" role="dialog" aria-modal="true" aria-labelledby="hs-chat-display-title">
+        <div class="modal-content">
+            <div class="modal-title" id="hs-chat-display-title">聊天选项</div>
+            <div class="cs-card">
+                <button type="button" class="setting-pill-row" id="immersive-toggle" role="switch" aria-checked="false" onclick="toggleImmersiveMode()">
+                    <span class="setting-pill-icon"><i class="fas fa-expand-arrows-alt"></i></span>
+                    <span class="setting-pill-label">沉浸式模式 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">隐藏顶部栏，专注聊天</span></span>
+                    <span class="setting-pill-switch"><span class="setting-pill-knob"></span></span>
+                </button>
+                <button type="button" class="setting-pill-row" id="header-opacity-toggle" role="switch" aria-checked="false" onclick="window._toggleHeaderOpacity && window._toggleHeaderOpacity()">
+                    <span class="setting-pill-icon"><i class="fas fa-eye"></i></span>
+                    <span class="setting-pill-label">顶部栏常驻清晰 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;">关闭后顶部栏悬停才清晰</span></span>
+                    <span class="setting-pill-switch" id="header-opacity-switch"><span class="setting-pill-knob" id="header-opacity-knob"></span></span>
+                </button>
+                <button type="button" class="setting-pill-row" id="moment-location-toggle" role="switch" aria-checked="false">
+                    <span class="setting-pill-icon"><i class="fas fa-map-marker-alt" aria-hidden="true"></i></span>
+                    <span class="setting-pill-label">对方主动发定位</span>
+                    <span class="setting-pill-switch" aria-hidden="true"><span class="setting-pill-knob"></span></span>
+                </button>
+                <div class="setting-pill-row" id="moment-emotion-setting">
+                    <span class="setting-pill-icon"><i class="fas fa-smile" aria-hidden="true"></i></span>
+                    <div class="moment-emotion-setting-body">
+                        <label class="setting-pill-label" for="moment-emotion-rate">对方情绪标签概率</label>
+                        <div class="moment-emotion-setting-control">
+                            <input type="range" id="moment-emotion-rate" min="0" max="100" value="70">
+                            <output id="moment-emotion-rate-value" for="moment-emotion-rate">70%</output>
+                        </div>
+                    </div>
+                </div>
+                <div class="setting-pill-row">
+                    <span class="setting-pill-icon"><i class="fas fa-gamepad" aria-hidden="true"></i></span>
+                    <label class="setting-pill-label" for="hs-game-invite-frequency">游戏邀请频率</label>
+                    <select id="hs-game-invite-frequency">
+                        <option value="off">不可邀请</option>
+                        <option value="low">低频</option>
+                        <option value="normal" selected>正常</option>
+                        <option value="high">高频</option>
+                    </select>
+                </div>
+                <button type="button" class="setting-pill-row" id="poke-symbol-toggle" onclick="window._openPokeSymSettings && window._openPokeSymSettings()">
+                    <span class="setting-pill-icon"><i class="fas fa-asterisk"></i></span>
+                    <span class="setting-pill-label">戳一戳装饰符号 <span style="font-size:11px;color:var(--text-secondary);font-weight:400;" id="poke-symbol-desc">点击设置符号样式</span></span>
+                    <i class="fas fa-chevron-right" style="color:var(--text-secondary);font-size:12px;flex-shrink:0;"></i>
+                </button>
+            </div>
+            <div class="modal-buttons">
+                <button type="button" class="modal-btn modal-btn-secondary" id="hs-chat-display-close">关闭</button>
             </div>
         </div>
     </div>
@@ -1381,7 +1756,7 @@
                         <i class="fas fa-comment-dots"></i><span>自定义回复</span>
                     </div>
                     <div class="settings-item" id="music-player-toggle">
-                        <i class="fas fa-music"></i><span>悬浮音乐播放器</span>
+                        <i class="fas fa-music"></i><span>音乐播放器</span>
                     </div>
                     <div class="settings-item" id="stats-function">
                         <i class="fas fa-chart-bar"></i><span>消息统计</span>
@@ -1399,8 +1774,27 @@
                     <div class="settings-item" id="mood-function">
                         <i class="fas fa-calendar-day"></i><span>心晴手账</span>
                     </div>
+                    <div class="settings-item" id="period-function">
+                        <i aria-hidden="true"><svg width=".75em" height="1em" viewBox="0 0 18 24" aria-hidden="true" style="vertical-align:-.125em"><path fill="currentColor" d="M9 0C7.8 2.1 0 11.1 0 15.2a9 9 0 0 0 18 0C18 11.1 10.2 2.1 9 0Z"/><path d="M6.8 9.6 5.1 12.5" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="1.45" stroke-linecap="round"/></svg></i><span>经期追踪</span>
+                    </div>
                     <div class="settings-item" id="envelope-function">
                         <i class="fas fa-envelope"></i><span>信封投递</span>
+                        <span class="app-unread-dot" aria-hidden="true"></span>
+                    </div>
+                    <div class="settings-item" id="incoming-letter-function" style="position:relative;">
+                        <i class="fas fa-envelope-open-text"></i><span>信封接收</span>
+                        <span class="app-unread-dot" aria-hidden="true"></span>
+                    </div>
+                    <div class="settings-item" id="decision-helper-function" style="position:relative;" onclick="window.DecisionHelper && window.DecisionHelper.open()">
+                        <i class="fas fa-check-circle"></i><span>帮我拿主意</span>
+                        <span class="env-badge" id="decision-entry-badge" hidden style="position:absolute;top:6px;right:10px;"></span>
+                    </div>
+                    <div class="settings-item" id="qa-function" onclick="window.openQaModal && window.openQaModal()">
+                        <i class="fas fa-comments"></i><span>Q & A</span>
+                    </div>
+                    <div class="settings-item" id="message-cards-function" onclick="window.MessageCards && window.MessageCards.open()">
+                        <i class="fas fa-sticky-note"></i><span>留言卡</span>
+                        <span class="app-unread-dot" aria-hidden="true"></span>
                     </div>
                 </div>
             </div>
@@ -1421,11 +1815,56 @@
         </div>
     </div>
 
+    <div class="modal" id="disclaimer-modal" role="dialog" aria-modal="true" aria-labelledby="disclaimer-title">
+        <div class="modal-content">
+            <div class="modal-title" id="disclaimer-title">
+                <i class="fas fa-scroll"></i><span>声明与致谢</span>
+            </div>
+            <div id="disclaimer-content" style="font-size: 14px; line-height: 1.8; color: var(--text-secondary); max-height: 50vh; overflow-y: auto; padding-right: 10px;">
+                <div style="text-align: center; margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px dashed var(--border-color);">
+                    <h3 style="color: var(--accent-color); margin-bottom: 10px;">特别鸣谢</h3>
+                    <div style="text-align: center; margin: 15px 0; padding: 10px; background-color: var(--secondary-bg); border-radius: 8px; border-left: 4px solid var(--accent-color);">
+                        <p style="margin: 5px 0; color: var(--text-primary);">
+                            参考了 <strong>B站 @molina-3- 的传讯网站</strong>
+                        </p>
+                        <p style="margin: 5px 0; font-weight: bold; color: #e53935;">
+                            如果需要更好的沟通体验 请支持哦！
+                        </p>
+                    </div>
+                    <p>感谢 <strong>@苏铂潼</strong></p>
+                    <p style="font-size: 12px; opacity: 0.8;">小红书号：9568228497</p>
+                    <p style="font-size: 12px; margin-top: 5px; font-style: italic;">(聊天统计部分代码参考)</p>
+                </div>
+                <div style="margin-top: 15px;">
+                    <p style="font-weight: bold; color: var(--text-primary); text-align: center;">
+                        原创：小红书 @milk (1149615009)
+                    </p>
+                    <p style="font-weight: bold; color: var(--text-primary); text-align: center;">
+                        二创：小红书@不吃猪排（63075890114）
+                    </p>
+                    <p style="color: #e53935; font-weight: bold; text-align: center; margin-top: 10px; border: 1px solid #e53935; padding: 5px; border-radius: 5px;">
+                        此代码绝对禁止商用和盈利行为，一旦发现追究到底
+                    </p>
+                    <p style="text-align: center; margin-bottom: 15px;">支持二改二传，感谢使用！</p>
+                    <li style="text-align: center; font-size: 1.1em; color: #8A2BE2; list-style: none; margin: 5px 0;"><b>反对性别暴力</b></li>
+                    <li style="text-align: center; font-size: 1.1em; color: #8A2BE2; list-style: none; margin: 5px 0;"><b>尊重不该是奢求,安全必须是底线</b></li>
+                </div>
+            </div>
+            <div class="modal-buttons" style="margin-top: 20px;">
+                <button class="modal-btn modal-btn-primary" id="accept-disclaimer" type="button" style="width: 100%;">关闭</button>
+            </div>
+        </div>
+    </div>
+
     <div class="modal" id="stats-modal">
         <div class="modal-content">
             <div class="modal-title">
                 <i class="fas fa-chart-bar"></i><span>消息统计 & 收藏</span>
             </div>
+            <label id="stats-role-picker" hidden>
+                <span>选择梦角</span>
+                <select id="stats-role-select" class="modal-input"></select>
+            </label>
             <div class="stats-tab-bar" style="display:flex;gap:6px;margin-bottom:14px;background:var(--secondary-bg);border-radius:12px;padding:4px;">
                 <button class="stats-nav-btn active" id="stats-tab-btn" onclick="switchStatsTab('stats')" data-tab="stats">
                     <i class="fas fa-chart-bar"></i> 统计
@@ -1440,7 +1879,7 @@
                     <i class="fas fa-cloud"></i> 词云
                 </button>
             </div>
-            <div id="stats-panel">
+            <div id="stats-panel" style="min-height:0;overflow-y:auto;">
                 <div class="stats-content" id="stats-content"></div>
             </div>
             <div id="wordcloud-panel" style="display:none;">
@@ -1581,6 +2020,229 @@
 
     <div id="lenormand-modal" style="display:none;"></div>
 
+        <!-- 经期追踪 -->
+        <div class="modal" id="period-modal" role="dialog" aria-labelledby="period-title">
+            <div class="modal-content period-page">
+                <header class="period-page-header">
+                    <h2 id="period-title"><svg width=".75em" height="1em" viewBox="0 0 18 24" aria-hidden="true" style="vertical-align:-.125em;color:var(--accent-color)"><path fill="currentColor" d="M9 0C7.8 2.1 0 11.1 0 15.2a9 9 0 0 0 18 0C18 11.1 10.2 2.1 9 0Z"/><path d="M6.8 9.6 5.1 12.5" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="1.45" stroke-linecap="round"/></svg> 经期追踪</h2>
+                    <button type="button" id="close-period" class="period-icon-button" aria-label="关闭经期追踪">×</button>
+                </header>
+                <div class="period-page-body">
+                    <div id="period-main-view">
+                        <section id="period-calendar" class="period-calendar" aria-label="经期日历"></section>
+                        <section class="period-page-section" aria-label="记录">
+                            <h3><svg class="period-pencil" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0L15.13 5.12l3.75 3.75 1.83-1.83z"/></svg> 记录</h3>
+                            <p id="period-selected-label" hidden></p>
+                            <div class="period-label period-bleeding-label">出血</div>
+                            <button type="button" class="period-action-row period-bleeding" id="period-quick-record">
+                                <span>经期</span><span id="period-current-status" class="period-record-add-mark">＋</span>
+                            </button>
+                            <div class="period-label period-other-label">其他记录</div>
+                            <div class="period-other">
+                                <button type="button" class="period-action-row" id="period-symptoms">
+                                    <span>症状</span><span id="period-symptoms-value" class="period-record-add-mark">＋</span>
+                                </button>
+                                <button type="button" class="period-action-row" id="period-flow">
+                                    <span>血量</span><span id="period-flow-value" class="period-record-add-mark">＋</span>
+                                </button>
+                            </div>
+                        </section>
+                        <section class="period-page-section">
+                            <h3><svg class="period-section-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 8.5H4a1 1 0 0 0-1 1V19a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V9.5a1 1 0 0 0-1-1h-2M3 11l9 6 9-6"/><path d="M12 12 8.6 8.7a2.3 2.3 0 0 1 3.4-3.1 2.3 2.3 0 0 1 3.4 3.1L12 12Z"/></svg> 暖心叮嘱</h3>
+                            <div class="period-random-message" id="period-random-message"></div>
+                        </section>
+                        <section class="period-page-section">
+                            <h3><svg class="period-section-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-12 5h2m3 0h2m-7 3h2"/></svg> 周期统计</h3>
+                            <dl class="period-stats-grid">
+                                <div class="period-stat-item">
+                                    <dt class="period-stat-label">下次预计将在</dt>
+                                    <dd class="period-stat-value" id="period-days-until-next">—</dd>
+                                </div>
+                                <div class="period-stat-item">
+                                    <dt class="period-stat-label">本次月经长度</dt>
+                                    <dd class="period-stat-value" id="period-duration">—</dd>
+                                </div>
+                                <div class="period-stat-item">
+                                    <dt class="period-stat-label" id="period-cycle-length-label">平均周期长度</dt>
+                                    <dd class="period-stat-value" id="period-cycle-length">—</dd>
+                                </div>
+                            </dl>
+                        </section>
+                        <button type="button" class="period-history-open" id="period-history-open">过往记录</button>
+                    </div>
+                    <div id="period-history-view" hidden>
+                        <h3>过往记录</h3>
+                        <div class="period-actions period-quick-actions">
+                            <button type="button" id="period-history-back" class="period-btn period-btn-secondary">‹ 返回</button>
+                            <button type="button" class="period-btn period-btn-secondary" id="period-pick-end" aria-controls="period-record-form" aria-expanded="false" hidden>选择结束日期</button>
+                            <button type="button" class="period-btn period-btn-primary" id="period-pick-dates" aria-controls="period-record-form" aria-expanded="false">补记以前的经期</button>
+                        </div>
+                        <form id="period-record-form" hidden>
+                            <div class="period-input-row">
+                                <div class="period-input-item">
+                                    <label for="period-start-date">开始日期</label>
+                                    <input type="date" id="period-start-date" class="period-date-input" required>
+                                </div>
+                                <div class="period-input-item">
+                                    <label for="period-end-date">结束日期</label>
+                                    <input type="date" id="period-end-date" class="period-date-input" required>
+                                </div>
+                            </div>
+                            <div class="period-actions">
+                                <button type="button" class="period-btn period-btn-secondary" id="period-cancel-dates">取消</button>
+                                <button type="submit" class="period-btn period-btn-primary" id="period-save-dates">保存</button>
+                            </div>
+                        </form>
+                        <div class="period-history-list" id="period-history-list" hidden></div>
+                    </div>
+                    <div class="period-record-feedback">
+                        <span id="period-record-feedback-text" role="status"></span>
+                        <button type="button" class="period-btn period-btn-secondary" id="period-undo" hidden>撤销</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="modal" id="qa-modal">
+            <div class="modal-content" id="qa-modal-content" style="max-height:92vh;overflow-y:auto;">
+                <div class="modal-title">
+                    <i class="fas fa-comments"></i><span>Q & A</span>
+                </div>
+
+                <div class="qa-home-grid">
+                    <div class="qa-home-card" onclick="window._qaRouteTo && window._qaRouteTo('his-question')">
+                        <div class="qa-home-card-icon">💭</div>
+                        <div class="qa-home-card-body">
+                            <div class="qa-home-card-title">他的问题</div>
+                            <div class="qa-home-card-sub">梦角来问你</div>
+                        </div>
+                        <div class="qa-home-card-badge" id="qa-badge-his"></div>
+                    </div>
+                    <div class="qa-home-card" onclick="window._qaRouteTo && window._qaRouteTo('my-question')">
+                        <div class="qa-home-card-icon">✨</div>
+                        <div class="qa-home-card-body">
+                            <div class="qa-home-card-title">我的问题</div>
+                            <div class="qa-home-card-sub">你来问梦角</div>
+                        </div>
+                        <div class="qa-home-card-badge" id="qa-badge-mine"></div>
+                    </div>
+                    <div class="qa-home-card" onclick="window._qaRouteTo && window._qaRouteTo('yes-no')">
+                        <div class="qa-home-card-icon">📝</div>
+                        <div class="qa-home-card-body">
+                            <div class="qa-home-card-title">问一句</div>
+                            <div class="qa-home-card-sub">是 / 否，快速确认</div>
+                        </div>
+                        <div class="qa-home-card-badge" id="qa-badge-yn"></div>
+                    </div>
+                    <div class="qa-home-card" id="qa-card-persona" onclick="window._qaRouteTo && window._qaRouteTo('persona')">
+                        <div class="qa-home-card-icon">🪪</div>
+                        <div class="qa-home-card-body">
+                            <div class="qa-home-card-title">人设卡</div>
+                            <div class="qa-home-card-sub" id="qa-persona-sub">关于我的一切</div>
+                        </div>
+                        <div class="qa-home-card-badge" id="qa-badge-persona"></div>
+                    </div>
+                </div>
+
+                <div class="modal-buttons">
+                    <button class="modal-btn modal-btn-secondary" onclick="hideModal(document.getElementById('qa-modal'))">关闭</button>
+                </div>
+            </div>
+        </div>
+
+
+        <!-- 朋友圈主界面 -->
+        <div class="modal" id="moments-modal" style="display:none; z-index:5000; background:var(--primary-bg);">
+
+            <!-- 1. 顶部固定导航栏 -->
+            <div class="moments-nav" id="momentsNav">
+                <div class="moments-nav-left">
+                    <button type="button" class="moments-nav-btn moments-back-control" id="moments-feed-back" aria-label="返回">
+                        <i class="fas fa-chevron-left"></i>
+                    </button>
+                </div>
+                <span class="moments-nav-title" id="momentsNavTitle">朋友圈</span>
+                <div class="moments-nav-right">
+                    <button type="button" class="moments-nav-btn" id="moments-camera-btn" aria-label="发布朋友圈">
+                        <i class="fas fa-camera" aria-hidden="true"></i>
+                    </button>
+                    <button type="button" class="moments-nav-btn moments-cover-menu" id="moments-interaction-history" aria-label="全部互动消息">
+                        <i class="fas fa-ellipsis-h" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 2. 滚动容器 -->
+            <div class="moments-container" id="momentsContainer" style="width:100%;height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;background:var(--primary-bg);">
+
+                <!-- 3. 封面图区域 -->
+                <div class="moments-cover" id="momentsCover" style="position:relative;height:280px;background:var(--accent-color);overflow:visible;flex-shrink:0;">
+                    <img id="moments-cover-img" src="" style="width:100%;height:100%;object-fit:cover;display:block;">
+
+                    <input type="file" id="moments-cover-input" accept="image/*" style="position:absolute; opacity:0; width:0; height:0; pointer-events:none;">
+
+                    <!-- 个人头像与昵称 (按微信样式：名字在内，头像下移) -->
+                    <div class="moments-profile moments-cover-identity">
+                        <span class="moments-cover-name" id="moments-user-name"></span>
+                        <img id="moments-user-avatar" src="" alt="">
+                    </div>
+                </div>
+                <div class="moments-activity-banner" hidden>
+                    <button type="button" id="moments-unread-banner">
+                        <img class="moments-activity-avatar" alt="">
+                        <span aria-live="polite"></span>
+                    </button>
+                </div>
+                <!-- 动态列表 (增加 margin-top 避免被头像遮挡) -->
+                <div id="moments-list" style="min-height:calc(100% - 280px);padding:35px 0 100px;background:var(--primary-bg);">
+                    <!-- 由JS渲染 -->
+                </div>
+            </div>
+            <section class="moments-activity-page" id="moments-activity-page" aria-labelledby="moments-activity-title" hidden>
+                <header class="moments-activity-header">
+                    <button type="button" class="moments-back-control" id="moments-activity-back" aria-label="返回">
+                        <i class="fas fa-chevron-left" aria-hidden="true"></i>
+                    </button>
+                    <h2 id="moments-activity-title" tabindex="-1">与我的互动消息</h2>
+                </header>
+                <div class="moments-activity-content" id="moments-activity-content">
+                    <div id="moments-activity-list"></div>
+                    <button type="button" id="moments-activity-all">全部互动消息</button>
+                </div>
+            </section>
+        </div>
+        <!-- 发布编辑器 -->
+        <div class="modal" id="moments-editor-modal" style="display:none; z-index:5100; background:var(--primary-bg);">
+            <div style="padding:20px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+                    <!-- 添加 class="editor-title" -->
+                    <span class="editor-title" style="font-size:18px;font-weight:600;">发布动态</span>
+                    <button class="editor-close-btn" style="background:none;border:none;font-size:24px;cursor:pointer;">&times;</button>
+                </div>
+                <!-- 身份切换 -->
+                <div style="margin-bottom:14px;">
+                    <div style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;font-weight:500;letter-spacing:0.3px;">以谁的身份发送</div>
+                    <div class="editor-identity-list"></div>
+                </div>
+                <!-- 文本 -->
+                <textarea id="editor-content" rows="4" style="width:100%;padding:10px;border:1px solid var(--border-color);border-radius:8px;font-size:14px;background:var(--primary-bg);color:var(--text-primary);resize:vertical;" placeholder="说点什么..."></textarea>
+                <!-- 图片上传 -->
+                <div style="margin:12px 0;">
+                    <button onclick="document.getElementById('editor-image-input').click()" style="padding:8px 16px;border:1px dashed var(--border-color);border-radius:8px;background:transparent;cursor:pointer;">添加图片（最多9张）</button>
+                    <input type="file" id="editor-image-input" accept="image/*" multiple style="display:none;">
+                    <div id="editor-image-preview" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;"></div>
+                </div>
+                <!-- 时间选择 -->
+                <div style="margin-bottom:12px;">
+                    <label style="font-size:13px;color:var(--text-secondary);">发布时间（可选，选未来时间将定时发布）</label>
+                    <input type="datetime-local" id="editor-timestamp" style="...">
+                    <div id="editor-schedule-hint" style="display:none;font-size:12px;color:var(--accent-color);margin-top:6px;line-height:1.5;"></div>
+                </div>
+                <!-- 提交按钮：添加 id，移除 onclick -->
+                <button id="editor-submit-btn" style="width:100%;padding:12px;background:var(--accent-color);color:#fff;border:none;border-radius:8px;font-size:16px;font-weight:600;cursor:pointer;">发表</button>
+            </div>
+        </div>
+        </div>
 
     <div class="modal" id="mood-modal">
        <div class="modal-content">
@@ -1753,9 +2415,13 @@
                     <i class="fas fa-magic"></i>
                     <span>氛围感</span>
                 </button>
-                <button class="sidebar-btn" data-major="announcement" onclick="switchToAnnouncementPanel()">
+                <button class="sidebar-btn" data-major="announcement">
                     <i class="fas fa-newspaper"></i>
                     <span>公告</span>
+                </button>
+                <button class="sidebar-btn" data-major="imagepool">
+                    <i class="fas fa-user-circle"></i>
+                    <span>形象库</span>
                 </button>
             </div>
     
@@ -1783,6 +2449,7 @@
                                     上传卡片背景
                                 </button>
                                 <button onclick="clearDgOverlayBg()" style="padding:9px 14px;border:1px solid var(--border-color);border-radius:10px;background:transparent;color:var(--text-secondary);cursor:pointer;font-size:12px;font-family:var(--font-family);">清除</button>
+
                             </div>
                             <input type="file" id="dg-overlay-bg-input" accept="image/*" style="display:none" onchange="handleDgOverlayBgUpload(this)">
                             <div id="dg-overlay-bg-preview" style="margin-top:8px;display:none;border-radius:10px;overflow:hidden;position:relative;">
@@ -1862,6 +2529,12 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- ★ 在这里插入（同级，不在 announcement-panel 里面） -->
+                <div id="imagepool-panel" style="display:none; padding:0 16px 80px; overflow-y:auto; flex:1; min-height:0; -webkit-overflow-scrolling:touch;">
+                    <div id="imagepool-tabs" style="display:flex;gap:6px;margin-bottom:16px;background:var(--secondary-bg);border-radius:12px;padding:4px;"></div>
+                    <div id="imagepool-body"></div>
+                </div>
     
                 <div class="modal-buttons">
                     <button class="modal-btn modal-btn-primary" id="add-custom-reply" style="flex: 1;">
@@ -1873,7 +2546,7 @@
         </div>
     </div>
 
-    <input type="file" id="import-replies-input" accept=".json" style="display: none;">
+    <input type="file" id="import-replies-input" accept=".json,.zip,application/zip" style="display: none;">
     <input type="file" id="background-input" class="file-input" accept="image/*">
     <input type="file" id="import-input" class="file-input" accept=".json">
     <input type="file" id="sticker-file-input" class="file-input" accept="image/*" multiple>
@@ -1901,145 +2574,187 @@
         </div>
     </div>
 
-    <div class="modal" id="disclaimer-modal">
-        <div class="modal-content">
-            <div class="modal-title">
-                <i class="fas fa-scroll"></i><span>关于 & 声明</span>
-            </div>
-            <div id="disclaimer-content" style="font-size: 14px; line-height: 1.8; color: var(--text-secondary); max-height: 50vh; overflow-y: auto; padding-right: 10px;">
-                <div style="text-align: center; margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px dashed var(--border-color);">
-                    <h3 style="color: var(--accent-color); margin-bottom: 10px;">特别鸣谢</h3>
-                    <div style="text-align: center; margin: 15px 0; padding: 10px; background-color: #f8f9fa; border-radius: 8px; border-left: 4px solid var(--accent-color);">
-                        <p style="margin: 5px 0; color: var(--text-primary);">
-                            参考了 <strong>B站 @molina-3- 的传讯网站</strong>
-                        </p>
-                        <p style="margin: 5px 0; font-weight: bold; color: #e53935;">
-                            如果需要更好的沟通体验 请支持哦！
-                        </p>
-                    </div>
-                    <p>感谢 <strong>@苏铂潼</strong></p>
-                    <p style="font-size: 12px; opacity: 0.8;">小红书号：9568228497</p>
-                    <p style="font-size: 12px; margin-top: 5px; font-style: italic;">(聊天统计部分代码参考)</p>
-                </div>
-                <div style="margin-top: 15px;">
-                    <p style="font-weight: bold; color: var(--text-primary); text-align: center;">
-                        原创：小红书 @milk (1149615009)
-                    </p>
-                    <p style="color: #e53935; font-weight: bold; text-align: center; margin-top: 10px; border: 1px solid #e53935; padding: 5px; border-radius: 5px;">
-                        此代码绝对禁止商用和盈利行为，一旦发现追究到底
-                    </p>
-                    <p style="text-align: center; margin-bottom: 15px;">支持二改二传，感谢使用！</p>
-                    <li style="text-align: center; font-size: 1.1em; color: #8A2BE2; list-style: none; margin: 5px 0;"><b>反对性别暴力</b></li>
-                    <li style="text-align: center; font-size: 1.1em; color: #8A2BE2; list-style: none; margin: 5px 0;"><b>尊重不该是奢求,安全必须是底线</b></li>
-                </div>
-            </div>
-            <div class="modal-buttons" style="margin-top: 20px;">
-                <button class="modal-btn modal-btn-primary" id="accept-disclaimer" onclick="(function(){var m=document.getElementById('disclaimer-modal');if(m&&typeof hideModal==='function')hideModal(m);})()" style="width: 100%;">关闭</button>
-            </div>
-        </div>
-    </div>
+    
 
-    <div class="modal" id="anniversary-modal">
-        <div class="modal-content">
-            <div class="ann-header-card" id="ann-header-card" style="display: none;">
-                <div class="ann-header-card-bg" id="ann-header-card-bg"></div>
-                <div class="ann-header-card-overlay" id="ann-header-card-overlay"></div>
-                <input type="file" id="ann-header-bg-input" accept="image/*" style="display:none;">
-                <div class="ann-header-card-inner">
-                    <span class="ann-header-icon" id="ann-header-icon">❤︎</span>
-                    <span class="ann-header-label" id="ann-header-label">ANNIVERSARY</span>
-                    <div class="ann-header-title" id="ann-header-title">纪念日</div>
-                    <div class="ann-header-days" id="ann-header-days">0<span class="ann-header-days-unit">天</span></div>
-                    <div class="ann-header-date" id="ann-header-date">--/--</div>
-                    <div class="ann-header-milestones" id="ann-header-milestones"></div>
+        <div class="modal" id="anniversary-modal">
+            <div class="modal-content">
+                <!-- 右上角设置按钮
+                <div style="position:absolute; top:12px; right:12px; z-index:10;">
+                    <button onclick="openSpecialDaySettings()" title="特殊日子通知设置" style="background:none;border:none;color:var(--text-secondary);font-size:18px;cursor:pointer;padding:5px;"><i class="fas fa-cog"></i></button>
+                </div>-->
+
+                <!-- 顶部展示卡片 -->
+                <div class="ann-header-card" id="ann-header-card" style="display: none;">
+                    <div class="ann-header-card-bg" id="ann-header-card-bg"></div>
+                    <div class="ann-header-card-overlay" id="ann-header-card-overlay"></div>
+                    <input type="file" id="ann-header-bg-input" accept="image/*" style="display:none;">
+                    <div class="ann-header-card-inner">
+                        <span class="ann-header-icon" id="ann-header-icon">❤︎</span>
+                        <span class="ann-header-label" id="ann-header-label">ANNIVERSARY</span>
+                        <div class="ann-header-title" id="ann-header-title">重要日</div>
+                        <div class="ann-header-days" id="ann-header-days">0<span class="ann-header-days-unit">天</span></div>
+                        <div class="ann-header-date" id="ann-header-date">--/--</div>
+                        <div class="ann-header-milestones" id="ann-header-milestones"></div>
+                    </div>
                 </div>
-            </div>
-            <div class="ann-data-tabs" id="ann-data-tabs" style="display:flex;gap:8px;align-items:center;padding:10px 14px 6px;border-bottom:1px solid var(--border-color);background:linear-gradient(180deg, rgba(var(--accent-color-rgb),0.05), transparent);">
-                <button id="ann-tab-card" onclick="window.switchAnnDataTab && window.switchAnnDataTab('card')" class="ann-tab-btn" style="flex:1;padding:8px 10px;border-radius:12px;border:1px solid var(--border-color);background:var(--secondary-bg);color:var(--text-secondary);cursor:pointer;font-size:12px;font-family:var(--font-family);">卡片</button>
-                <button id="ann-tab-data" onclick="window.switchAnnDataTab && window.switchAnnDataTab('data')" class="ann-tab-btn" style="flex:1;padding:8px 10px;border-radius:12px;border:none;background:rgba(var(--accent-color-rgb),0.16);color:var(--accent-color);cursor:pointer;font-size:12px;font-family:var(--font-family);">数据</button>
-            </div>
-            <div id="ann-data-panel" style="display:none;padding:10px 14px 0;overflow:hidden;">
-                <div id="ann-data-milestones" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
-            </div>
-            <div id="ann-card-toolbar" style="display:none; padding:6px 14px 2px; align-items:center; justify-content:flex-end; gap:8px;">
-                <button class="ann-header-upload-btn" onclick="document.getElementById('ann-header-bg-input').click()" title="更换背景图" style="position:static; background:rgba(var(--accent-color-rgb),0.1); border-color:rgba(var(--accent-color-rgb),0.3); color:var(--accent-color);">
-                    <i class="fas fa-image"></i> 更换封面
-                </button>
-                <button class="ann-header-upload-btn" onclick="clearAnnCardBg()" title="清除背景图" style="position:static; background:rgba(var(--accent-color-rgb),0.05); border-color:rgba(var(--accent-color-rgb),0.2); color:var(--text-secondary);">
-                    <i class="fas fa-times"></i> 清除
-                </button>
-            </div>
-    
-            <div class="ann-list-container" id="ann-list-container">
-            </div>
-    
-            <div class="ann-footer">
-                <button class="modal-btn modal-btn-secondary" id="close-anniversary-modal">关闭</button>
-                <button class="modal-btn modal-btn-primary" id="open-ann-add-btn" style="flex: 1;">
-                    <i class="fas fa-plus"></i> 新增纪念日
-                </button>
-            </div>
-    
-            <div class="ann-editor-slide" id="ann-editor-slide">
-                <div class="ann-editor-header">
-                    <button class="ann-back-btn" id="close-ann-editor"><i class="fas fa-arrow-left"></i></button>
-                    <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M12 5v14M5 12h14"/></svg> 添加纪念日</span>
-                </div>
-                
-                <div class="ann-editor-content">
-                    <div class="ann-form-group">
-                        <label class="ann-label"><i class="fas fa-tag"></i>标题名称</label>
-                        <input type="text" class="modal-input" id="ann-input-name" placeholder="例如：恋爱纪念日、梦角生日">
-                    </div>
-    
-                    <div class="ann-form-group">
-                        <label class="ann-label"><i class="fas fa-calendar-alt"></i>选择日期</label>
-                        <input type="date" class="modal-input" id="ann-input-date">
-                    </div>
-    
-                    <div class="ann-form-group">
-                        <label class="ann-label"><i class="fas fa-th-large"></i>类型</label>
-                        <div class="ann-type-selector">
-                            <div class="ann-type-btn active" data-type="anniversary" onclick="switchAnnType('anniversary')">
-                                <i class="fas fa-heart"></i>
-                                <span>纪念日</span>
-                                <span class="ann-type-hint">过去 → 今天</span>
-                            </div>
-                            <div class="ann-type-btn" data-type="countdown" onclick="switchAnnType('countdown')">
-                                <i class="fas fa-hourglass-half"></i>
-                                <span>倒数日</span>
-                                <span class="ann-type-hint">今天 → 未来</span>
-                            </div>
-                        </div>
-                        <div style="font-size: 12px; color: var(--text-secondary); margin-top: 10px; opacity: 0.7; padding: 0 2px;">
-                            <span id="ann-type-desc">计算从过去某一天到现在已经过了多少天</span>
-                        </div>
-                    </div>
-    
-                    <button class="modal-btn modal-btn-primary" id="save-ann-btn" style="width: 100%; margin-top: 10px;">
-                        <i class="fas fa-check"></i> 保存
+
+                <div id="ann-card-toolbar" style="display:none; padding:6px 14px 2px; align-items:center; justify-content:flex-end; gap:8px;">
+                    <button class="ann-header-upload-btn" onclick="document.getElementById('ann-header-bg-input').click()" title="更换背景图" style="position:static; background:rgba(var(--accent-color-rgb),0.1); border-color:rgba(var(--accent-color-rgb),0.3); color:var(--accent-color);">
+                        <i class="fas fa-image"></i> 更换封面
+                    </button>
+                    <button class="ann-header-upload-btn" onclick="clearAnnCardBg()" title="清除背景图" style="position:static; background:rgba(var(--accent-color-rgb),0.05); border-color:rgba(var(--accent-color-rgb),0.2); color:var(--text-secondary);">
+                        <i class="fas fa-times"></i> 清除
                     </button>
                 </div>
-            </div>
-        </div>
-    </div>
 
-    <div class="anniversary-animation" id="anniversary-animation">
-        <div class="anniversary-animation-content">
-            <div class="anniversary-animation-title" id="anniversary-animation-title">
-                纪念日快乐！
-            </div>
-            <div class="anniversary-animation-days" id="anniversary-animation-days">
-                0
-            </div>
-            <div class="anniversary-animation-message" id="anniversary-animation-message">
-                我们已经相伴了这么多天
-            </div>
-            <div class="modal-buttons" style="margin-top: 20px;">
-                <button class="modal-btn modal-btn-primary" id="close-anniversary-animation">关闭</button>
+                <div class="ann-list-container" id="ann-list-container">
+                </div>
+
+                <div class="ann-footer">
+                    <button class="modal-btn modal-btn-secondary" id="close-anniversary-modal">关闭</button>
+                    <button class="modal-btn modal-btn-primary" id="open-ann-add-btn" style="flex: 1;">
+                        <i class="fas fa-plus"></i> 新增重要日
+                    </button>
+                </div>
+
+                <!-- 编辑面板 -->
+                <div class="ann-editor-slide" id="ann-editor-slide">
+                    <div class="ann-editor-header">
+                        <button class="ann-back-btn" id="close-ann-editor" onclick="closeEditor()">
+                            <i class="fas fa-arrow-left"></i>
+                        </button>
+                        <span id="ann-editor-title">添加重要日</span>
+                    </div>
+
+                    <div class="ann-editor-content">
+                        <div class="ann-form-group">
+                            <label class="ann-label"><i class="fas fa-tag"></i>标题名称</label>
+                            <input type="text" class="modal-input" id="ann-input-name" placeholder="例如：恋爱纪念日、梦角生日">
+                        </div>
+
+                        <div class="ann-form-group">
+                            <label class="ann-label"><i class="fas fa-calendar-alt"></i>选择日期</label>
+                            <input type="date" class="modal-input" id="ann-input-date">
+                        </div>
+
+                        <div class="ann-form-group">
+                            <label class="ann-label"><i class="fas fa-th-large"></i>类型</label>
+                             <div class="ann-type-selector">
+                                 <!--注意：这里将 switchAnnType 改为了 selectAnnType，与JS匹配-->
+                                  <div class="ann-type-btn active" data-type="anniversary" onclick="selectAnnType('anniversary')">
+                                      <i class="fas fa-heart"></i>
+                                      <span>纪念日</span>
+                                      <span class="ann-type-hint">过去 → 今天</span>
+                                  </div>
+                                  <div class="ann-type-btn" data-type="countdown" onclick="selectAnnType('countdown')">
+                                      <i class="fas fa-hourglass-half"></i>
+                                      <span>倒数日</span>
+                                      <span class="ann-type-hint">今天 → 未来</span>
+                                  </div>
+                                  <div class="ann-type-btn" data-type="birthday" onclick="selectAnnType('birthday')">
+                                      <i class="fas fa-birthday-cake"></i>
+                                      <span>生日</span>
+                                      <span class="ann-type-hint">每年循环触发</span>
+                                  </div>
+                              </div>
+                              <div style="font-size: 12px; color: var(--text-secondary); margin-top: 10px; opacity: 0.7; padding: 0 2px;">
+                                  <span id="ann-type-desc">计算从过去某一天到现在已经过了多少天</span>
+                              </div>
+                          </div>
+
+                          <!-- 🆕 新增：提醒设置 -->
+                        <div class="ann-form-group" id="ann-reminder-settings-group">
+                            <label class="ann-label"><i class="fas fa-bell"></i> 提醒设置</label>
+                            <div id="ann-reminder-options" style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px;">
+                                <!-- 纪念日专属选项 -->
+                                <div id="ann-opt-anniversary">
+                                    <label style="font-size:13px; display:flex; align-items:center; gap:8px; cursor:pointer;">
+                                        <input type="checkbox" id="ann-opt-100" value="100" class="ann-reminder-checkbox" style="accent-color:var(--accent-color); width:15px; height:15px;">
+                                        每 100 天提醒一次
+                                    </label>
+                                    <label style="font-size:13px; display:flex; align-items:center; gap:8px; cursor:pointer; margin-top:4px;">
+                                        <input type="checkbox" id="ann-opt-1000" value="1000" class="ann-reminder-checkbox" style="accent-color:var(--accent-color); width:15px; height:15px;">
+                                        每 1000 天提醒一次
+                                    </label>
+
+                                    <!-- 自定义天数 -->
+                                    <div style="margin-top:6px; font-size:13px;">
+                                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                                            <input type="checkbox" id="ann-opt-custom-check" class="ann-reminder-checkbox" style="accent-color:var(--accent-color); width:15px; height:15px;">
+                                            自定义天数提醒
+                                        </label>
+                                        <textarea id="ann-opt-custom-days" placeholder="输入具体天数（多个用英文逗号或换行隔开）&#10;例如：222, 520, 1314" style="width:100%; height:60px; margin-top:4px; padding:5px; font-size:12px; border:1px solid var(--border-color); border-radius:6px; box-sizing:border-box; background:var(--primary-bg); color:var(--text-primary);"></textarea>
+                                    </div>
+
+                                    <!-- 🆕 新增：间隔年提醒 -->
+                                    <div style="display:flex; align-items:center; gap:8px; margin-top:6px; font-size:13px;">
+                                        <input type="checkbox" id="ann-opt-yearly-interval-check" class="ann-reminder-checkbox" style="flex-shrink:0; accent-color:var(--accent-color); width:15px; height:15px;">
+                                        <div style="display:flex; align-items:center; gap:4px; flex:1;">
+                                            每隔
+                                            <input type="number" id="ann-opt-yearly-interval-val" placeholder="1" style="width:60px; padding:2px 5px; font-size:12px; border:1px solid var(--border-color); border-radius:4px; background:var(--primary-bg); color:var(--text-primary);">
+                                            年提醒一次
+                                        </div>
+                                    </div>
+                                </div>
+
+
+                                <!-- 生日专属选项 -->
+                                <div id="ann-opt-birthday" style="display:none;">
+                                    <label style="font-size:13px; display:flex; align-items:center; gap:8px; cursor:pointer;">
+                                        <input type="checkbox" id="ann-opt-yearly" value="yearly" class="ann-reminder-checkbox" style="accent-color:var(--accent-color); width:15px; height:15px;">
+                                        每年生日提醒
+                                    </label>
+                                    <label style="font-size:13px; display:flex; align-items:center; gap:8px; cursor:pointer; margin-top:4px;">
+                                        <input type="checkbox" id="ann-opt-decade" value="decade" class="ann-reminder-checkbox" style="accent-color:var(--accent-color); width:15px; height:15px;">
+                                        每 10 年提醒一次
+                                    </label>
+
+                                    <!-- 新增：自定义间隔 -->
+                                    <div style="display:flex; align-items:center; gap:8px; margin-top:6px; font-size:13px;">
+                                        <input type="checkbox" id="ann-opt-interval-check" class="ann-reminder-checkbox" style="flex-shrink:0; accent-color:var(--accent-color); width:15px; height:15px;">
+                                        <div style="display:flex; align-items:center; gap:4px; flex:1;">
+                                            每隔
+                                            <input type="number" id="ann-opt-interval-years" placeholder="5" style="width:60px; padding:2px 5px; font-size:12px; border:1px solid var(--border-color); border-radius:4px; background:var(--primary-bg); color:var(--text-primary);">
+                                            年提醒一次
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 🆕 新增：通知文案 -->
+                        <div class="ann-form-group">
+                            <label class="ann-label"><i class="fas fa-comment-dots"></i> 通知文案</label>
+                            <!-- 修改 placeholder 提示用户 -->
+                            <textarea id="ann-custom-message" class="modal-input" rows="4" placeholder="每行写一段话，到时会随机抽取一条展示&#10;" style="resize:vertical; font-family:var(--font-family);"></textarea>
+                            <div style="font-size: 11px; color: var(--text-secondary); margin-top: 4px; opacity: 0.7;">此文案将显示在当日通知和公告中</div>
+                        </div>
+
+                        <button class="modal-btn modal-btn-primary" id="save-ann-btn" style="width: 100%; margin-top: 10px;">
+                            <i class="fas fa-check"></i> 保存
+                        </button>
+                    </div>
+                </div>
             </div>
         </div>
-    </div>
+
+
+        <div class="anniversary-animation" id="anniversary-animation">
+            <div class="anniversary-animation-content">
+                <div class="anniversary-animation-title" id="anniversary-animation-title">
+                    纪念日快乐！
+                </div>
+                <div class="anniversary-animation-days" id="anniversary-animation-days">
+                    0
+                </div>
+                <div class="anniversary-animation-message" id="anniversary-animation-message">
+                    我们已经相伴了这么多天
+                </div>
+                <div class="modal-buttons" style="margin-top: 20px;">
+                    <button class="modal-btn modal-btn-primary" id="close-anniversary-animation">关闭</button>
+                </div>
+            </div>
+        </div>
 
     <div class="modal" id="decision-menu-modal">
         <div class="modal-content">
@@ -2102,10 +2817,11 @@
             <div class="minimize-btn" id="minimize-btn" title="收起">
                 <svg viewBox="0 0 24 24"><path d="M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z" /></svg>
             </div>
-            <button id="upload-cover-btn" style="position: absolute; top: 12px; left: 15px; background: none; border: 1px dashed var(--border-color); color: var(--text-secondary); cursor: pointer; opacity: 0.7; z-index: 10; width: 24px; height: 24px; border-radius: 50%; display:flex; align-items:center; justify-content:center; font-size:12px;" title="更换专辑封面">
-                <i class="fas fa-camera"></i>
-            </button>
-            <input type="file" id="cover-input" accept="image/*" style="display: none;">
+            <div class="float-music-actions">
+                <button type="button" class="btn" id="float-music-invite" title="邀请一起听" aria-label="邀请一起听"><i class="fas fa-music"></i></button>
+                <button type="button" class="btn" id="float-music-partner-switch" title="切换梦角" aria-label="切换梦角" hidden style="display:none"><i class="fas fa-exchange-alt" aria-hidden="true"></i></button>
+                <button type="button" class="btn" id="float-music-camera" title="更换唱片图片" aria-label="更换唱片图片"><i class="fas fa-camera"></i></button>
+            </div>
             <div class="track-info">
                 <div class="track-name" id="music-title">Loading...</div>
                 <div class="track-sub" id="music-subtitle">...</div>
@@ -2125,11 +2841,54 @@
                     <svg id="icon-pause" style="display:none" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" /></svg>
                 </button>
                 <button class="btn" id="next-btn"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg></button>
-                <button class="btn" id="list-btn"><svg viewBox="0 0 24 24"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" /></svg></button>
             </div>
         </div>
     </div>
-    <div class="playlist-popup" id="playlist"></div>
+    <div class="modal" id="music-player-modal">
+        <div class="modal-content music-dialog" role="dialog" aria-modal="true" aria-label="音乐播放器">
+            <div id="music-main" class="music-main">
+                <div class="music-dialog-header">
+                    <div class="music-dialog-actions">
+                        <button type="button" id="music-invite-open" title="邀请一起听" aria-label="邀请一起听"><i class="fas fa-music"></i></button>
+                        <button type="button"  id="music-partner-switch" title="切换梦角" aria-label="切换梦角" hidden style="display:none"><i class="fas fa-exchange-alt" aria-hidden="true"></i></button>
+                        <button type="button" id="music-options-open" title="播放器设置" aria-label="播放器设置" aria-controls="music-options"><i class="fas fa-ellipsis-h"></i></button>
+                        <button type="button" id="music-dialog-close" title="关闭" aria-label="关闭"><i class="fas fa-times"></i></button>
+                    </div>
+                </div>
+                <div id="music-dialog-pages" class="music-dialog-pages" tabindex="0" aria-label="左右滑动切换歌曲和一起听">
+                    <div id="music-together-page" class="music-dialog-page music-together" aria-label="一起听">
+                        <div id="music-pair" class="music-pair music-pair-overlap"></div>
+                        <div id="music-session-time"></div>
+                        <button type="button" id="music-session-action" class="mi-listening-badge" aria-label="结束一起听" title="结束一起听" hidden>
+                            <span class="mi-listening-dot" aria-hidden="true"></span><span id="music-session-status"></span>
+                        </button>
+                        <strong id="music-dialog-track"></strong>
+                        <div id="music-dialog-subtitle"></div>
+                        <input type="range" id="music-dialog-progress" min="0" max="1000" value="0" aria-label="歌曲进度">
+                        <div class="music-song-times"><span id="music-song-current">0:00</span><span id="music-song-duration">0:00</span></div>
+                        <div class="music-transport">
+                            <button type="button" id="music-dialog-mode" aria-label="切换播放模式"></button>
+                            <button type="button" id="music-dialog-prev" aria-label="上一首"><i class="fas fa-step-backward"></i></button>
+                            <button type="button" id="music-dialog-play" aria-label="播放"><i class="fas fa-play"></i></button>
+                            <button type="button" id="music-dialog-next" aria-label="下一首"><i class="fas fa-step-forward"></i></button>
+                        </div>
+                    </div>
+                    <div id="music-songs-page" class="music-dialog-page" aria-label="歌曲" inert><div class="playlist-popup" id="playlist"></div></div>
+                </div>
+            </div>
+            <section id="music-options" class="music-options" aria-labelledby="music-options-title" hidden>
+                <div class="music-options-header">
+                    <button type="button" id="music-options-back" aria-label="返回播放器" title="返回播放器"><i class="fas fa-chevron-left"></i></button>
+                    <h2 id="music-options-title">播放器设置</h2>
+                </div>
+                <label><input type="checkbox" id="music-float-enabled"> 悬浮音乐播放器</label>
+                <button type="button" id="music-modal-image">调整弹窗背景</button>
+                <button type="button" id="upload-cover-btn">更换唱片图片</button>
+                <button type="button" id="music-recover-duration">补记一起听时长</button>
+                <input type="file" id="cover-input" accept="image/*" hidden>
+            </section>
+        </div>
+    </div>
     <audio id="audio"></audio>
 
     <div class="modal" id="add-song-modal">
@@ -2139,13 +2898,186 @@
             </div>
             <input type="text" class="modal-input" id="new-song-title" placeholder="歌曲名称 (例如: 这里的风景)">
             <input type="text" class="modal-input" id="new-song-sub" placeholder="歌手/备注 (例如: 你的名字)">
-            <input type="text" class="modal-input" id="new-song-url" placeholder="音频链接 (mp3/m4a 链接)">
+            <input type="text" class="modal-input" id="new-song-url" placeholder="音频链接，或直接粘贴网易云歌曲链接">
+            <div style="display:flex;gap:6px;margin:2px 0 10px;">
+                <input type="text" class="modal-input" id="ne-search-input" placeholder="搜网易云歌曲名" style="flex:1;margin:0;">
+                <button class="modal-btn modal-btn-secondary" id="ne-search-btn" type="button" style="padding:8px 12px;font-size:12px;white-space:nowrap;"><i class="fas fa-search"></i> 搜索</button>
+            </div>
+            <div class="ne-login-bar">
+                <span id="ne-login-status">网易云未登录，只能播放免费歌曲</span>
+                <button type="button" id="ne-login-open">扫码登录</button>
+            </div>
+            <div id="ne-search-results" style="max-height:190px;overflow-y:auto;margin-bottom:10px;"></div>
             <div class="modal-buttons">
                 <button class="modal-btn modal-btn-secondary" id="cancel-add-song">取消</button>
                 <button class="modal-btn modal-btn-primary" id="confirm-add-song">添加播放</button>
             </div>
         </div>
     </div>
+
+    <div class="modal" id="ne-login-modal">
+        <div class="modal-content ne-login-modal-content">
+            <div class="modal-title">
+                <i class="fas fa-music"></i><span>网易云扫码登录</span>
+            </div>
+            <div id="ne-qr-box" class="ne-qr-box">
+                <div id="ne-qr-tip" class="ne-qr-tip">正在获取二维码…</div>
+            </div>
+            <div id="ne-qr-hint" class="ne-qr-hint">打开网易云音乐 App，点左上角「扫一扫」</div>
+            <div class="modal-buttons">
+                <button class="modal-btn modal-btn-secondary" id="ne-login-refresh">刷新二维码</button>
+                <button class="modal-btn modal-btn-primary" id="ne-login-close">关闭</button>
+            </div>
+        </div>
+    </div>
+
+
+        <div class="modal" id="incoming-modal" style="z-index:2050;">
+            <div class="modal-content" style="max-height:92vh; padding:0; overflow:hidden; background:transparent;">
+                <div class="env-wrapper">
+                    <div class="env-header-flap">
+                        <button class="inc-gear-btn" id="inc-settings-entry" title="收信设置"><i class="fas fa-cog"></i></button>
+                        <svg class="env-header-icon" width="40" height="30" viewBox="0 0 40 30" fill="none">
+                            <rect x="1" y="7" width="38" height="22" rx="3" fill="rgba(255,255,255,0.18)" stroke="rgba(255,255,255,0.6)" stroke-width="1.5"/>
+                            <path d="M1 9 L20 20 L39 9" stroke="rgba(255,255,255,0.5)" stroke-width="1.2" fill="none"/>
+                        </svg>
+                        <div class="env-header-title">信 封 接 收</div>
+                        <div class="env-header-subtitle">INCOMING · CORRESPONDENCE</div>
+                    </div>
+
+                    <div class="env-body">
+                        <div class="env-tab-bar">
+                            <button class="env-tab-btn active" id="inc-tab-received" onclick="switchIncTab('received')">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><path d="M22 13V19a2 2 0 01-2 2H4a2 2 0 01-2-2v-6"/><polyline points="15 3 21 3 21 9"/><line x1="21" y1="3" x2="10" y2="14"/></svg>收到的信
+                                <span id="inc-received-badge" class="env-badge" style="display:none;"></span>
+                            </button>
+                            <button class="env-tab-btn" id="inc-tab-sent" onclick="switchIncTab('sent')">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9l20-7z"/></svg>寄出的信
+                            </button>
+                        </div>
+
+                        <div id="inc-received-section"><div id="inc-received-list"></div></div>
+                        <div id="inc-sent-section" style="display:none;"><div id="inc-sent-list"></div></div>
+
+                        <div id="inc-reply-form" style="display:none;">
+                            <div class="env-compose-paper" style="padding:16px 18px; min-height:340px;">
+                                <div class="env-compose-heading" style="margin-bottom:10px;">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                                    <span>写回信</span>
+                                </div>
+                                <textarea id="inc-reply-input" placeholder="亲爱的，&#10;&#10;今天想跟你说..." style="width:100%; min-height:260px; height:42vh; max-height:52vh; border:none; background:transparent; outline:none; font-family:var(--font-family); font-size:14px; line-height:2; color:var(--text-primary); resize:none; padding:0;"></textarea>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:8px; margin:4px 0 6px; font-size:12px; padding: 0 2px;">
+                                <input type="checkbox" id="inc-send-to-chat" style="width:15px;height:15px; cursor:pointer; accent-color:var(--accent-color);">
+                                <label for="inc-send-to-chat" style="cursor:pointer; color:var(--text-secondary);">同时发送到聊天记录</label>
+                            </div>
+                            <div style="display:flex;gap:8px;">
+                                <button class="modal-btn modal-btn-secondary" onclick="cancelIncReply()" style="flex:1;">取消</button>
+                                <button class="modal-btn modal-btn-primary" onclick="handleSendIncomingReply()" style="flex:2;">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px;"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9l20-7z"/></svg>封 · 寄出
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="env-send-area" id="inc-main-footer">
+                        <button class="env-write-btn" onclick="urgeIncomingLetter()">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9l20-7z"/></svg>
+                            催一封信
+                        </button>
+                        <button class="env-close-btn" onclick="hideModal(document.getElementById('incoming-modal'))">关闭</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="modal" id="incoming-view-modal" style="z-index:2100;">
+            <div class="modal-content" style="overflow:hidden;padding:0;background:transparent;max-height:92vh;display:flex;flex-direction:column;">
+                <div style="background:var(--secondary-bg);border-radius:20px;overflow:hidden;display:flex;flex-direction:column;max-height:92vh;">
+                    <div style="background:var(--accent-color);padding:0;position:relative;overflow:hidden;flex-shrink:0;">
+                        <div style="position:absolute;inset:0;background:repeating-linear-gradient(45deg,rgba(255,255,255,0.04) 0px,rgba(255,255,255,0.04) 2px,transparent 2px,transparent 12px);pointer-events:none;"></div>
+                        <div style="position:relative;padding:14px 20px 12px;display:flex;align-items:center;justify-content:space-between;">
+                            <div style="display:flex;align-items:center;gap:10px;color:white;">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 7l-10 7L2 7"/></svg>
+                                <span id="inc-view-title" style="font-size:14px;font-weight:700;letter-spacing:2px;">收到的信</span>
+                            </div>
+                            <div style="border:2px solid rgba(255,255,255,0.5);border-radius:50%;width:48px;height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0.7;">
+                                <span style="font-size:7px;color:white;letter-spacing:0.5px;">已送达</span>
+                                <span id="inc-view-stamp-date" style="font-size:8px;color:white;font-weight:600;"></span>
+                                <span style="font-size:6px;color:white;opacity:0.8;">DELIVERED</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div style="padding:0;overflow-y:auto;flex:1;min-height:0;">
+                        <div id="inc-view-content" style="display:none;">
+                            <div id="inc-view-original-ctx" style="display:none;margin:14px 16px 0;background:rgba(var(--accent-color-rgb),0.06);border:1px solid rgba(var(--accent-color-rgb),0.18);border-radius:10px;padding:10px 14px;border-left:3px solid rgba(var(--accent-color-rgb),0.5);">
+                                <div style="font-size:10px;color:var(--accent-color);letter-spacing:1px;margin-bottom:6px;opacity:0.8;">他的原信</div>
+                                <div id="inc-view-original-text" style="font-size:12.5px;color:var(--text-secondary);line-height:1.7;font-style:italic;white-space:pre-wrap;word-break:break-word;max-height:100px;overflow:hidden;"></div>
+                            </div>
+                            <div style="background:var(--primary-bg);margin:14px 16px 16px;border-radius:12px;border:1px solid var(--border-color);overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
+                                <div style="height:6px;background:linear-gradient(90deg,var(--accent-color),rgba(var(--accent-color-rgb),0.4),var(--accent-color));"></div>
+                                <div style="padding:20px 20px 16px;position:relative;">
+                                    <div style="position:absolute;left:52px;top:0;bottom:0;width:1px;background:rgba(220,80,80,0.15);pointer-events:none;"></div>
+                                    <div style="position:absolute;inset:0;background:repeating-linear-gradient(transparent,transparent 31px,rgba(var(--accent-color-rgb),0.06) 31px,rgba(var(--accent-color-rgb),0.06) 32px);pointer-events:none;border-radius:12px;"></div>
+                                    <div style="position:relative;z-index:1;">
+                                        <div id="inc-view-date-line" style="font-size:11px;color:var(--text-secondary);text-align:right;margin-bottom:16px;letter-spacing:1px;opacity:0.8;font-style:italic;"></div>
+                                        <div id="inc-view-to-line" style="font-size:13px;color:var(--text-primary);margin-bottom:4px;font-weight:500;"></div>
+                                        <div id="inc-view-greeting-line" style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;font-style:italic;opacity:0.8;"></div>
+                                        <div id="inc-view-text" style="border:none;background:transparent;padding:0 0 0 8px;line-height:32px;margin-bottom:16px;font-size:13.5px;color:var(--text-primary);white-space:pre-wrap;word-break:break-word;"></div>
+                                        <div style="border-top:1px dashed rgba(var(--accent-color-rgb),0.25);margin:12px 0;"></div>
+                                        <div id="inc-view-sign-date" style="font-size:11px;color:var(--text-secondary);text-align:right;margin-bottom:4px;letter-spacing:0.5px;"></div>
+                                        <div id="inc-view-sign-name" style="font-size:14px;color:var(--accent-color);text-align:right;font-weight:600;letter-spacing:1px;"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="inc-view-edit" style="display:none;padding:16px;">
+                            <div class="env-compose-paper" style="padding:14px;">
+                                <textarea class="modal-textarea" id="inc-edit-input" style="height:160px;background:transparent;border:none;outline:none;font-family:var(--font-family);font-size:14px;line-height:1.9;width:100%;resize:none;"></textarea>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-buttons" style="margin:0;padding:12px 18px 16px;border-top:1px solid var(--border-color);flex-shrink:0;">
+                        <button class="modal-btn modal-btn-secondary" onclick="closeIncViewModal()">关闭</button>
+                        <button class="modal-btn modal-btn-secondary" id="inc-view-edit-btn" onclick="toggleIncEdit()">编辑</button>
+                        <button class="modal-btn modal-btn-primary" id="inc-view-save-btn" onclick="saveIncEdit()" style="display:none;">保存</button>
+                        <button class="modal-btn modal-btn-primary" id="inc-view-reply-btn" onclick="openIncReplyFormFromView()" style="display:none;">回信</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="modal" id="incoming-settings-modal" style="z-index:2200;">
+            <div class="modal-content">
+                <div class="modal-title">
+                    <i class="fas fa-cog"></i><span>收信设置</span>
+                </div>
+                <div class="settings-section">
+                    <div class="settings-section-title"><i class="fas fa-clock"></i>收信间隔</div>
+                    <div id="inc-interval-options" style="display:flex;gap:8px;">
+                        <button class="inc-opt-btn" data-days="7" onclick="selectIncInterval(7)">7 天</button>
+                        <button class="inc-opt-btn" data-days="15" onclick="selectIncInterval(15)">15 天</button>
+                        <button class="inc-opt-btn active" data-days="30" onclick="selectIncInterval(30)">30 天</button>
+                    </div>
+                    <div style="font-size:11px;color:var(--text-secondary);margin-top:8px;opacity:0.7;">每隔设定天数，对方会来信一次</div>
+                </div>
+                <div class="settings-section">
+                    <div class="settings-section-title"><i class="fas fa-layer-group"></i>每次收信封数</div>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <input type="number" id="inc-min-count" min="1" max="10" value="2" style="width:70px;padding:9px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:14px;text-align:center;">
+                        <span style="font-size:13px;color:var(--text-secondary);">至</span>
+                        <input type="number" id="inc-max-count" min="1" max="10" value="8" style="width:70px;padding:9px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:14px;text-align:center;">
+                        <span style="font-size:13px;color:var(--text-secondary);">封</span>
+                    </div>
+                    <div style="font-size:11px;color:var(--text-secondary);margin-top:8px;opacity:0.7;">每次触发时在此范围内随机封数</div>
+                </div>
+                <div class="modal-buttons">
+                    <button class="modal-btn modal-btn-secondary" onclick="hideModal(document.getElementById('incoming-settings-modal'))">取消</button>
+                    <button class="modal-btn modal-btn-primary" onclick="saveIncSettings()">保存</button>
+                </div>
+            </div>
+        </div>
+
 
 
 <div id="daily-greeting-modal" class="hidden">
@@ -2219,31 +3151,358 @@
     </div>
 </div>
 
+        <div class="modal" id="wyd-modal">
+            <div class="modal-content" style="max-width:400px;max-height:82vh;display:flex;flex-direction:column;padding:0;overflow:hidden;">
+                <div id="wyd-days" role="group" aria-label="记录日期">
+                    <button type="button" class="modal-btn modal-btn-secondary" data-wyd-day="today" aria-pressed="true">今天</button>
+                    <button type="button" class="modal-btn modal-btn-secondary" data-wyd-day="yesterday" aria-pressed="false">昨天</button>
+                </div>
+                <div class="wyd-tabs" id="wyd-tabs">
+                    <button class="wyd-tab" data-tab="eat">🍚 吃饭了吗</button>
+                    <button class="wyd-tab" data-tab="where">📍 在做什么</button>
+                </div>
+                <div class="wyd-body" id="wyd-meals-container"></div>
+                <div class="wyd-footer">
+                    <button class="modal-btn modal-btn-primary" id="wyd-ask-btn" style="flex:1;">Ta 吃了没</button>
+                    <button class="modal-btn modal-btn-secondary" onclick="hideModal(document.getElementById('wyd-modal'))">关闭</button>
+                </div>
+            </div>
+        </div>
+
 <div id="dg-editor-modal" style="display:none;"></div>
+
+
     <!-- == 核心层 == -->
     <script src="js/config.js"></script>
-    <script src="js/utils.js"></script>
-    <script src="js/backup-engine.js"></script>
+    <script src="js/utils.js?v=9"></script>
+    <script src="js/backup-engine.js?v=11"></script>
     <script src="js/state.js"></script>
-    <script src="js/core.js"></script>
+    <script src="js/features/dream-free.js?v=5"></script>
+    <script src="js/features/message-reactions.js?v=10"></script>
+    <script src="js/features/chat-media-size.js?v=1"></script>
+    <script src="js/core.js?v=56"></script>
+    <script src="js/features/chat-block.js?v=3"></script>
 
     <!-- == 功能模块 == -->
-    <script src="js/features/mood.js"></script>
-    <script src="js/features/envelope.js"></script>
-    <script src="js/features/reply-library.js"></script>
-    <script src="js/features/theme-editor.js"></script>
-    <script src="js/features/group-chat.js"></script>
-    <script src="js/features/call.js"></script>
+    <script src="js/features/mood.js?v=3"></script>
+    <script src="js/features/envelope.js?v=7"></script>
+    <script src="js/features/reply-library.js?v=28"></script>
+    <script src="js/features/sticker-assets.js?v=4"></script>
+    <script src="js/features/sticker-bubble.js?v=2"></script>
+    <script src="js/features/theme-editor.js?v=6"></script>
+    <script src="js/features/call.js?v=2"></script>
+    <script src="js/features/period.js?v=14"></script>
+    <script src="js/features/period-care.js?v=3"></script>
+    <script src="js/features/hygiene-reminder.js?v=2"></script>
+    <script src="js/features/anniversary.js?v=3"></script>
+    <script src="js/features/moments.js?v=33"></script>
+    <script src="js/features/incoming-letter.js?v=5"></script>
+    <script src="js/features/decision-helper.js?v=8"></script>
+    <script src="js/features/core-utils.js?v=3"></script>
+    <script src="js/features/where-config.js"></script>
+    <script src="js/features/where.js?v=5"></script>
+    <script src="js/features/what-are-you-doing.js?v=6"></script>
+    <script src="js/features/moment-status.js?v=33"></script>
+    <script src="js/features/qa.js?v=9"></script>
+    <script src="js/features/qa-live.js?v=2"></script>
+    <script src="js/features/message-cards.js?v=11"></script>
+    <script src="js/features/voice-library.js?v=7"></script>
+    <script src="js/features/anytime-invites.js?v=5"></script>
+    <script src="js/features/music-invite.js?v=18"></script>
+    <script src="js/features/image-pool.js?v=6"></script>
+
 
     <!-- == 合并模块 == -->
-    <script src="js/games.js"></script> 
-    <script src="js/features.js"></script> 
-    <script src="js/data.js"></script>
-    <script src="js/onboarding.js"></script> 
-    <script src="js/listeners.js"></script>
-    <script src="js/app.js"></script>
+    <script src="js/games.js?v=12"></script>
+    <script src="js/features.js?v=10"></script>
+    <script src="js/data.js?v=5"></script>
+    <script src="js/onboarding.js?v=6"></script>
+    <script src="js/listeners.js?v=24"></script>
+    <script src="js/features/game-invites.js?v=1"></script>
+    <script src="js/features/memory-match.js?v=13"></script>
+    <script src="js/features/game-quiet.js?v=2"></script>
+    <script src="js/features/chat-games.js?v=3"></script>
+    <script src="js/features/link-test.js?v=3"></script>
+    <script src="js/features/schedule.js?v=6"></script>
+    <script src="js/conversations.js?v=39"></script>
+    <script src="js/features/transfers.js?v=9"></script>
+    <script src="js/features/red-packets.js?v=8"></script>
+    <script src="js/features/home-image-crop.js?v=5"></script>
+    <script src="js/features/music-player.js?v=11"></script>
+    <script src="js/home-shell.js?v=28"></script>
+    <script src="js/features/transmission-guide.js?v=5"></script>
+    <script src="js/app.js?v=14"></script>
 
-    <!-- == 液态玻璃界面层（必须在所有原站脚本之后，纯追加）== -->
-    <script src="glass-app.js"></script>
+        <!-- ⚡ PWA 持久化：防止 iOS 清空数据 -->
+        <script>
+            (function() {
+                // 1. 注册 Service Worker
+                if ('serviceWorker' in navigator) {
+                    window.addEventListener('load', function() {
+                        navigator.serviceWorker.register('sw.js').then(function(reg) {
+                            console.log('[SW] 注册成功:', reg.scope);
+                        }).catch(function(e) {
+                            console.warn('[SW] 注册失败:', e);
+                        });
+                    });
+                }
+
+                // 2. 智能申请持久化存储：
+                //    首次加载直接申请大概率被拒 → 等用户第一次触摸后再试一次
+                (function() {
+                    if (!navigator.storage || !navigator.storage.persist) return;
+
+                    function tryPersist(tag) {
+                        return navigator.storage.persisted().then(function(already) {
+                            if (already) {
+                                console.log('[Storage] 已是持久化存储（' + tag + '）');
+                                window.__persistOK = true;
+                                return true;
+                            }
+                            return navigator.storage.persist().then(function(granted) {
+                                console.log('[Storage] 持久化申请（' + tag + '）=', granted);
+                                window.__persistOK = !!granted;
+                                return granted;
+                            });
+                        }).catch(function(e) {
+                            console.warn('[Storage] persist 失败（' + tag + '）:', e);
+                            return false;
+                        });
+                    }
+
+                    // 首次尝试
+                    tryPersist('首次').then(function(ok) {
+                        if (ok) return;
+
+                        // 被拒了 → 等用户第一次交互
+                        var retried = false;
+                        var retry = function() {
+                            if (retried) return;
+                            retried = true;
+                            setTimeout(function() { tryPersist('手势后'); }, 800);
+                        };
+                        document.addEventListener('touchend',    retry, { once: true, capture: true, passive: true });
+                        document.addEventListener('pointerup',   retry, { once: true, capture: true, passive: true });
+                        document.addEventListener('click',       retry, { once: true, capture: true, passive: true });
+                    });
+                })();
+
+                // 3. 心跳
+                try {
+                    localStorage.setItem('__heartbeat__', String(Date.now()));
+                    if (typeof localforage !== 'undefined') {
+                        localforage.setItem('__heartbeat__', Date.now()).catch(function(){});
+                    }
+                } catch(e) {}
+
+                // 4. 内存体检：随时在控制台敲 memCheck() 或复制粘贴查看
+                window.memCheck = function() {
+                    var out = {};
+                    try { out['DOM 节点'] = document.getElementsByTagName('*').length; } catch(e) { out['DOM 节点'] = '读取失败'; }
+                    try {
+                        var imgs = document.images || [];
+                        var dataImgs = 0, totalImgBytes = 0;
+                        for (var i = 0; i < imgs.length; i++) {
+                            var src = imgs[i].currentSrc || imgs[i].src || '';
+                            if (src.indexOf('data:') === 0) {
+                                dataImgs++;
+                                totalImgBytes += src.length;
+                            }
+                        }
+                        out['img 元素'] = imgs.length + '（其中 data: 格式 ' + dataImgs + ' 张，约 ' + Math.round(totalImgBytes/1024) + ' KB）';
+                    } catch(e) { out['img 元素'] = '读取失败'; }
+                    try {
+                        var lsBytes = 0, lsKeys = 0;
+                        for (var i = 0; i < localStorage.length; i++) {
+                            var k = localStorage.key(i);
+                            lsKeys++;
+                            lsBytes += (k.length + (localStorage.getItem(k) || '').length) * 2;
+                        }
+                        out['localStorage'] = lsKeys + ' 键，约 ' + Math.round(lsBytes/1024) + ' KB';
+                    } catch(e) { out['localStorage'] = '读取失败'; }
+                    try {
+                        out['messages 数组'] = (typeof messages !== 'undefined' && Array.isArray(messages)) ? (messages.length + ' 条') : '未定义';
+                    } catch(e) { out['messages 数组'] = '读取失败'; }
+                    try {
+                        out['聊天 DOM 条数'] = (document.querySelectorAll('#chat-container .message-wrapper') || []).length;
+                    } catch(e) { out['聊天 DOM 条数'] = '读取失败'; }
+                    out['持久化存储'] = window.__persistOK === true ? '✅ 已授权' : (window.__persistOK === false ? '❌ 被拒' : '⏳ 未判定');
+                    out['standalone 模式'] = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone ? '是（桌面图标）' : '否（浏览器内）';
+
+                    console.log('===== 内存体检 =====');
+                    for (var k in out) console.log(k + ': ' + out[k]);
+                    console.log('====================');
+                    return out;
+                };
+            })();
+        </script>
+        <!-- 每次打开自动清理 localStorage 冗余大副本（图片类真身都在 IndexedDB） -->
+        <!-- 每次打开自动清理 localStorage 冗余大副本（图片类真身都在 IndexedDB） -->
+        <script>
+            (function() {
+                try {
+                    // 2MB+ 冗余备份
+                    localStorage.removeItem('BACKUP_V1_critical');
+                    localStorage.removeItem('BACKUP_V1_timestamp');
+
+                    // 头像类大图（真身在 IDB 和 settings）
+                    localStorage.removeItem('partnerAvatar');
+                    localStorage.removeItem('myAvatar');
+
+                    // 所有聊天背景副本（真身在 IDB）
+                    var toDel = [];
+                    for (var i = 0; i < localStorage.length; i++) {
+                        var k = localStorage.key(i);
+                        if (k && /_chatBackground$/.test(k)) toDel.push(k);
+                    }
+                    for (var j = 0; j < toDel.length; j++) {
+                        localStorage.removeItem(toDel[j]);
+                    }
+
+                    // 旧版实时快照超过 200KB 直接删（新版只写 30 条，约 5KB）
+                    var _snapRaw = localStorage.getItem('xy-home-v2:__realtime-snapshot');
+                    if (_snapRaw && _snapRaw.length > 200 * 1024) {
+                        localStorage.removeItem('xy-home-v2:__realtime-snapshot');
+                    }
+                } catch(e) {}   // ← 关键：补上这一个 catch
+            })();
+        </script>
+        <script>
+            // ============ 实时快照 · 精简版 ============
+(function() {
+    'use strict';
+    var KEY = 'xy-home-v2:__realtime-snapshot';
+    var lastHash = '';
+    var lastWrite = 0;
+
+    function snap() {
+        try {
+            if (typeof messages === 'undefined' || !Array.isArray(messages) || messages.length === 0) return;
+
+            var last = messages[messages.length - 1];
+            var hash = messages.length + '|' + (last && (last.id || last.timestamp || ''));
+            if (hash === lastHash) return;
+
+            var now = Date.now();
+            if (now - lastWrite < 90000) return;
+            lastHash = hash;
+            lastWrite = now;
+
+            // 只留最后 30 条，不带 settings
+            var data = {
+                ts: now,
+                messages: messages.slice(-30)
+            };
+
+            var json = JSON.stringify(data);
+
+            // 硬闸门：超过 200KB 就不写（宁可不写也不卡死）
+            if (json.length > 200 * 1024) return;
+
+            localStorage.setItem(KEY, json);
+        } catch (e) { /* 静默 */ }
+    }
+
+    setInterval(snap, 60000);
+    window.addEventListener('pagehide', snap);
+    setTimeout(snap, 10000);
+})();
+        </script>
+    <dialog id="chat-block-resend" class="xv-asset-dialog" aria-labelledby="chat-block-resend-title">
+        <form method="dialog">
+            <h2 id="chat-block-resend-title">重发该消息？</h2>
+            <div class="xv-asset-footer">
+                <button type="submit" value="cancel" class="modal-btn modal-btn-secondary" autofocus>取消</button>
+                <button type="submit" value="resend" class="modal-btn modal-btn-primary">重发</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="transfer-compose" class="transfer-page" aria-labelledby="transfer-compose-title">
+        <header class="transfer-page-header">
+            <button type="button" class="transfer-back" data-transfer-close aria-label="返回"><span aria-hidden="true">‹</span></button>
+            <h2 id="transfer-compose-title">转账</h2>
+        </header>
+        <form id="transfer-compose-form" class="transfer-compose-form">
+            <section class="transfer-compose-body">
+                <div class="transfer-recipient">
+                    <span id="transfer-recipient-avatar" class="transfer-avatar" aria-hidden="true"></span>
+                    <strong id="transfer-recipient-name"></strong>
+                </div>
+                <div class="transfer-fields">
+                    <label for="transfer-amount">转账金额</label>
+                    <div class="transfer-amount-field"><span aria-hidden="true">¥</span><input id="transfer-amount" inputmode="none" autocomplete="off" placeholder="0.00" autofocus></div>
+                    <div class="transfer-note-line">
+                        <span id="transfer-compose-note" hidden></span>
+                        <button type="button" id="transfer-compose-edit" class="transfer-link">添加转账说明</button>
+                    </div>
+                </div>
+            </section>
+            <div class="transfer-compose-controls">
+                <div class="transfer-keypad" aria-label="金额键盘">
+                    <button type="button" data-transfer-key="1">1</button><button type="button" data-transfer-key="2">2</button><button type="button" data-transfer-key="3">3</button>
+                    <button type="button" data-transfer-key="4">4</button><button type="button" data-transfer-key="5">5</button><button type="button" data-transfer-key="6">6</button>
+                    <button type="button" data-transfer-key="7">7</button><button type="button" data-transfer-key="8">8</button><button type="button" data-transfer-key="9">9</button>
+                    <button type="button" data-transfer-key=".">.</button><button type="button" data-transfer-key="0">0</button><button type="button" data-transfer-key="delete" aria-label="删除一位"><span aria-hidden="true">⌫</span></button>
+                </div>
+                <button type="submit" id="transfer-send" class="modal-btn modal-btn-primary" disabled>转账</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="transfer-detail" class="transfer-page" aria-labelledby="transfer-detail-title">
+        <header class="transfer-page-header">
+            <button type="button" class="transfer-back" data-transfer-close aria-label="返回"><span aria-hidden="true">‹</span></button>
+            <h2 id="transfer-detail-title" tabindex="-1" autofocus>转账详情</h2>
+        </header>
+        <div id="transfer-detail-body" class="transfer-detail-body"></div>
+    </dialog>
+    <dialog id="transfer-note-dialog" class="transfer-sheet" aria-labelledby="transfer-note-title">
+        <form method="dialog" id="transfer-note-form">
+            <h2 id="transfer-note-title">转账说明</h2>
+            <input type="text" id="transfer-note-input" aria-label="转账说明" autocomplete="off" autofocus>
+            <div class="transfer-sheet-actions">
+                <button class="modal-btn modal-btn-secondary" value="cancel">取消</button>
+                <button class="modal-btn modal-btn-primary" value="save">确定</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="transfer-reminder-dialog" class="transfer-sheet transfer-alert" aria-labelledby="transfer-reminder-text">
+        <form method="dialog">
+            <h2 id="transfer-reminder-text">10 分钟后才可提醒对方收款</h2>
+            <button class="modal-btn modal-btn-primary" autofocus>我知道了</button>
+        </form>
+    </dialog>
+    <dialog id="transfer-return-dialog" class="transfer-sheet transfer-alert" aria-labelledby="transfer-return-text">
+        <form method="dialog">
+            <h2 id="transfer-return-text">确认退还这笔转账？</h2>
+            <div class="transfer-sheet-actions">
+                <button class="modal-btn modal-btn-secondary" value="cancel" autofocus>取消</button>
+                <button class="modal-btn modal-btn-primary" value="return">确认退还</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="rp-compose" class="rp-dialog" aria-labelledby="rp-compose-title">
+        <form id="rp-compose-form">
+            <header class="rp-heading">
+                <button type="button" class="rp-close" data-rp-close aria-label="返回聊天"></button>
+                <h2 id="rp-compose-title">发红包</h2>
+            </header>
+            <p id="rp-recipient" class="rp-recipient"></p>
+            <label class="rp-field" for="rp-amount">金额<span><span aria-hidden="true">¥</span><input id="rp-amount" inputmode="decimal" autocomplete="off" placeholder="0.00" autofocus></span></label>
+            <p class="rp-limit">每个红包最多 600 元</p>
+            <label class="rp-field" for="rp-note">祝福语<input id="rp-note" type="text" maxlength="40" placeholder="恭喜发财，大吉大利！"></label>
+            <div class="rp-sticker-actions">
+                <button type="button" id="rp-pick-sticker" aria-expanded="false" aria-controls="rp-stickers">添加表情包</button>
+                <img id="rp-sticker-preview" alt="已选表情包" hidden>
+                <button type="button" id="rp-remove-sticker" hidden>移除</button>
+            </div>
+            <div id="rp-stickers" class="rp-stickers" hidden></div>
+            <button id="rp-send" class="rp-primary" type="submit" disabled>发红包</button>
+        </form>
+    </dialog>
+    <dialog id="rp-detail" class="rp-dialog rp-detail" aria-labelledby="rp-detail-title">
+        <h2 id="rp-detail-title" class="rp-accessible-title" tabindex="-1" autofocus>红包</h2>
+        <button type="button" class="rp-close rp-exit" data-rp-close aria-label="返回聊天"></button>
+        <div id="rp-detail-body" class="rp-detail-body"></div>
+    </dialog>
 </body>
 </html>

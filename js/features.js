@@ -184,93 +184,79 @@
     setTimeout(function(){ _applyHeader(); _syncUI(); }, 1500);
 })();
 
-(function() {
-    var KEY = 'keepaliveAudioEnabled';
-    var SRC = 'https://storage.linkship.net/shared/audio/0db914b9-a94f-4f58-9759-7e95bf58778c.mp3';
-    var _audio = null;
-    var _unlockBound = false;
+(function keepaliveAudio() {
+    const key = 'keepaliveAudioEnabled';
+    let audio;
+    let status = 'idle';
+    let attempt = 0;
 
-    function _get() { return localStorage.getItem(KEY) === 'true'; }
+    function enabled() { return safeGetItem(key) === 'true'; }
 
-    function _createAudio() {
-        if (_audio) return _audio;
-        _audio = new Audio(SRC);
-        _audio.loop   = true;
-        _audio.volume = 0.01;
-        _audio.preload = 'auto';
-        _audio.addEventListener('play',  function(){ _setUI(true);  });
-        _audio.addEventListener('pause', function(){ _setUI(false); });
-        return _audio;
+    function update(next = status) {
+        status = next;
+        const on = enabled();
+        const playing = on && next === 'playing';
+        const get = id => document.getElementById(id);
+        const labels = {
+            idle: '音频已暂停', loading: '音频加载中…', playing: '保活音频播放中',
+            blocked: '浏览器限制自动播放，点一下页面重试', failed: '音频播放失败，关闭开关后再试'
+        };
+        get('keepalive-audio-switch')?.classList.toggle('active', on);
+        const dot = get('keepalive-dot');
+        if (dot) dot.classList.toggle('alive', playing);
+        const description = get('keepalive-audio-desc');
+        if (description) description.textContent = on ? labels[next] : '低音量循环音频';
+        const row = get('keepalive-bar-row');
+        if (row) row.style.display = on ? 'flex' : 'none';
+        document.querySelectorAll('.keepalive-wave-bar').forEach(bar => {
+            bar.style.animationPlayState = playing ? 'running' : 'paused';
+        });
     }
 
-    function _setUI(playing) {
-        var dot  = document.getElementById('keepalive-dot');
-        var desc = document.getElementById('keepalive-audio-desc');
-        var sw   = document.getElementById('keepalive-audio-switch');
-        var row  = document.getElementById('keepalive-bar-row');
-
-        if (sw)   sw.classList.toggle('active', _get());
-        if (dot) {
-            dot.className = 'keepalive-dot' + (playing ? ' alive' : '');
-        }
-        if (desc) {
-            if (!_get())      desc.textContent = '静音循环音频，防止页面被系统挂起';
-            else if (playing) desc.textContent = '运行中 · 页面已保活';
-            else              desc.textContent = '等待交互后启动…';
-        }
-        if (row)  row.style.display = _get() ? 'flex' : 'none';
-        var bars = document.querySelectorAll('.keepalive-wave-bar');
-        bars.forEach(function(b){ b.style.animationPlayState = playing ? 'running' : 'paused'; });
-    }
-
-    function _start() {
-        var a = _createAudio();
-        var p = a.play();
-        if (p && p.then) {
-            p.catch(function(){
-                _setUI(false);
-                if (!_unlockBound) {
-                    _unlockBound = true;
-                    function unlock(){ if(_get()) a.play().catch(function(){}); _unlockBound=false; }
-                    document.addEventListener('touchstart', unlock, { once:true });
-                    document.addEventListener('click',      unlock, { once:true });
-                }
+    async function start() {
+        if (!enabled() || status === 'loading' || status === 'playing') return;
+        if (!audio || audio.error) {
+            audio = new Audio('audio/keepalive.wav?v=2');
+            audio.loop = true;
+            audio.volume = .25;
+            audio.addEventListener('playing', () => { if (enabled()) update('playing'); });
+            audio.addEventListener('pause', () => {
+                if (status === 'playing') update('idle');
             });
+            audio.addEventListener('error', () => { if (enabled()) update('failed'); });
         }
-    }
-
-    function _stop() {
-        if (_audio) { _audio.pause(); _audio.currentTime = 0; }
-        _setUI(false);
+        const request = ++attempt;
+        update('loading');
+        try {
+            await audio.play();
+            if (request === attempt && enabled() && !audio.paused) update('playing');
+        } catch (error) {
+            if (request !== attempt || !enabled()) return;
+            update(error.name === 'NotAllowedError' ? 'blocked' : 'failed');
+        }
     }
 
     window._toggleKeepaliveAudio = function() {
-        var next = !_get();
-        localStorage.setItem(KEY, String(next));
-        if (next) {
-            _start();
-            if (typeof showNotification === 'function') showNotification('保活音频已开启 🎵', 'success', 2000);
+        if (!enabled()) {
+            safeSetItem(key, 'true');
+            start();
         } else {
-            _stop();
-            if (typeof showNotification === 'function') showNotification('保活音频已关闭', 'info', 1500);
+            safeSetItem(key, 'false');
+            attempt++;
+            audio?.pause();
+            update('idle');
         }
-        _setUI(next && _audio && !_audio.paused);
     };
 
-    document.addEventListener('visibilitychange', function(){
-        if (_get() && document.visibilityState === 'visible' && _audio && _audio.paused) {
-            _audio.play().catch(function(){});
-        }
+    document.addEventListener('click', event => {
+        if (status === 'blocked' && !event.target.closest('#keepalive-audio-toggle')) start();
     });
-
-    document.addEventListener('DOMContentLoaded', function(){
-        _setUI(false);
-        if (_get()) _start();
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && status === 'idle') start();
     });
-    setTimeout(function(){
-        _setUI(_get() && !!_audio && !_audio.paused);
-        if (_get() && (!_audio || _audio.paused)) _start();
-    }, 1800);
+    const init = () => { update(); start(); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, {once: true});
+    else init();
 })();
 
 (function() {
@@ -289,17 +275,19 @@
             out.innerHTML = '<div class="sri-empty"><i class="fas fa-search"></i><span>输入关键词或选择日期范围</span></div>';
             return;
         }
-        if (typeof messages === 'undefined' || !messages || !messages.length) {
+        const scope = window.XavierConversations?.statsThread();
+        const entries = scope?.entries || messages;
+        if (!entries.length) {
             out.innerHTML = '<div class="sri-empty"><i class="fas fa-inbox"></i><span>暂无聊天记录</span></div>';
             return;
         }
 
-        var res = messages.filter(function(m){
+        var res = entries.filter(function(m){
             if (m.type === 'system') return false;
             var ts = m.timestamp ? new Date(m.timestamp) : null;
             if (fd && ts && ts < fd) return false;
             if (td && ts && ts > td) return false;
-            if (q) return m.text && m.text.toLowerCase().indexOf(q) !== -1;
+            if (q) return (isStickerMessage(m) ? '表情包' : m.text || '').toLowerCase().includes(q);
             return true;
         });
 
@@ -318,7 +306,7 @@
             var d=new Date(ts);
             return d.getFullYear()+'/'+(d.getMonth()+1+'').padStart(2,'0')+'/'+(d.getDate()+'').padStart(2,'0')+' '+(d.getHours()+'').padStart(2,'0')+':'+(d.getMinutes()+'').padStart(2,'0');
         }
-        function nm(m){ return m.sender==='user'?((typeof settings!=='undefined'&&settings.myName)||'我'):((typeof settings!=='undefined'&&settings.partnerName)||'对方'); }
+        function nm(m){ return m.sender==='user' ? (settings.myName || '我') : (scope?.name || settings.partnerName || '对方'); }
 
         var _myAvSrc = (function(){
             var el = document.querySelector('#my-avatar img,[id*="my-avatar"] img');
@@ -329,15 +317,16 @@
             return el ? el.src : null;
         })();
         function _avHtml(isMe) {
-            var src = isMe ? _myAvSrc : _partnerAvSrc;
-            if (src) return '<img src="'+src+'" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">';
+            var src = isMe ? _myAvSrc : scope ? scope.avatar : _partnerAvSrc;
+            if (src) return '<img src="'+esc(src)+'" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">';
             return '<i class="fas fa-'+(isMe?'user':'user-circle')+'" style="font-size:16px;color:rgba(255,255,255,.8);"></i>';
         }
         var html = '<div style="font-size:12px;color:var(--text-secondary);padding:0 2px 8px;">共 <b style="color:var(--accent-color)">'+res.length+'</b> 条</div>';
-        html += res.slice(0,200).map(function(m){
+        html += res.slice(0,200).map(function(m, index){
             var isMe = m.sender==='user';
-            var preview = m.text?(m.text.length>100?m.text.slice(0,100)+'…':m.text):(m.image?'[图片]':'');
-            return '<div class="search-result-item" onclick="window._scrollToMsg&&window._scrollToMsg('+m.id+')">'+
+            var preview = isStickerMessage(m) ? '表情包' :
+                m.text ? (m.text.length > 100 ? m.text.slice(0, 100) + '…' : m.text) : (m.image ? '[图片]' : '');
+            return '<div class="search-result-item" data-result-index="'+index+'">'+
                 '<div class="sri-avatar '+(isMe?'sri-me':'sri-partner')+'">'+_avHtml(isMe)+'</div>'+
                 '<div class="sri-body">'+
                   '<div class="sri-meta"><span class="sri-name">'+esc(nm(m))+'</span><span class="sri-time">'+fmt(m.timestamp)+'</span></div>'+
@@ -347,6 +336,15 @@
         }).join('');
         if (res.length>200) html+='<div style="text-align:center;font-size:12px;color:var(--text-secondary);padding:6px 0">仅显示前 200 条</div>';
         out.innerHTML = html;
+        out.querySelectorAll('[data-result-index]').forEach(row => {
+            row.addEventListener('click', () => {
+                const message = res[Number(row.dataset.resultIndex)];
+                if (!scope) return window._scrollToMsg(message.id);
+                if (window.XavierConversations.revealMessage(scope.id, message.id)) {
+                    hideModal(document.getElementById('stats-modal'));
+                } else showNotification('消息不在当前视图中', 'info', 2000);
+            });
+        });
     };
 
     window._scrollToMsg = function(id) {
@@ -364,131 +362,250 @@
     };
 })();
 
+function sendPokeAction(text, delay) {
+    const message = { sender: null, type: 'system', text: _formatPokeText(text) };
+    if (window.XavierConversations?.sendFromComposer(message)) return;
+    addMessage({ id: Date.now(), timestamp: new Date(), ...message });
+    if (typeof playSound === 'function') playSound('poke');
+    const delayRange = settings.replyDelayMax - settings.replyDelayMin;
+    setTimeout(simulateReply, delay ?? (settings.replyDelayMin + Math.random() * delayRange));
+}
+
 function renderComboMenu() {
-    const content = document.getElementById('user-sticker-content');
-    content.innerHTML = '';
-    
-    const tabBar = document.createElement('div');
-    tabBar.style.cssText = 'display:flex; gap:8px; padding:8px; border-bottom:1px solid var(--border-color);';
-    tabBar.innerHTML = `
-        <button class="combo-tab active" data-tab="emoji" style="flex:1; padding:8px; border:none; background:var(--accent-color); color:#fff; border-radius:8px; cursor:pointer;">
-            😊 表情
-        </button>
-        <button class="combo-tab" data-tab="poke" style="flex:1; padding:8px; border:none; background:var(--secondary-bg); color:var(--text-primary); border-radius:8px; cursor:pointer;">
-            ✨ 拍一拍
-        </button>
-    `;
-    
-    const contentArea = document.createElement('div');
-    contentArea.id = 'combo-content-area';
-    contentArea.style.cssText = 'padding:10px; max-height:240px; overflow-y:auto;';
-    
-    content.appendChild(tabBar);
-    content.appendChild(contentArea);
-    
-    showEmojiTab();
-    
-    tabBar.querySelectorAll('.combo-tab').forEach(btn => {
-        btn.addEventListener('click', () => {
-            tabBar.querySelectorAll('.combo-tab').forEach(b => {
-                b.style.background = 'var(--secondary-bg)';
-                b.style.color = 'var(--text-primary)';
-                b.classList.remove('active');
-            });
-            btn.style.background = 'var(--accent-color)';
-            btn.style.color = '#fff';
-            btn.classList.add('active');
-            
-            if (btn.dataset.tab === 'emoji') {
-                showEmojiTab();
-            } else {
-                showPokeTab();
-            }
-        });
-    });
+    const area = document.getElementById('combo-content-area');
+    if (!area) {
+        console.warn('找不到 combo-content-area');
+        return;
+    }
+
+    area.innerHTML = '';
+
+    const activeBtn = document.querySelector('.combo-tab-btn.active');
+    const tabName = document.body.dataset.xvThread === 'group' ? 'my-sticker' : (activeBtn?.dataset.tab || 'my-sticker');
+
+    if (tabName === 'poke') {
+        if (typeof showPokeTab === 'function') showPokeTab();
+    } else {
+        if (typeof showEmojiTab === 'function') showEmojiTab();
+    }
 }
 
 function showEmojiTab() {
     const area = document.getElementById('combo-content-area');
-    area.innerHTML = '';
-    area.style.display = 'grid';
-    area.style.gridTemplateColumns = 'repeat(5, 1fr)';
-    area.style.gap = '8px';
-    
-    CONSTANTS.REPLY_EMOJIS.forEach(emoji => {
-        const item = document.createElement('div');
-        item.className = 'picker-item';
-        item.innerHTML = `<span style="font-size:24px;">${emoji}</span>`;
-        item.onclick = () => {
-            const input = document.getElementById('message-input');
-            input.value += emoji;
-            document.getElementById('user-sticker-picker').classList.remove('active');
-            input.focus();
-        };
-        area.appendChild(item);
-    });
-    customEmojis.forEach(emoji => {
-        const item = document.createElement('div');
-        item.className = 'picker-item';
-        item.innerHTML = `<span style="font-size:24px;">${emoji}</span>`;
-        item.onclick = () => {
-            const input = document.getElementById('message-input');
-            input.value += emoji;
-            document.getElementById('user-sticker-picker').classList.remove('active');
-            input.focus();
-        };
-        area.appendChild(item);
-    });
+    if (!area) {
+        console.warn('showEmojiTab: 找不到 #combo-content-area');
+        return;
+    }
 
-    stickerLibrary.forEach(src => {
+    // ── 用 flex 布局替代 grid，更稳 ──
+    area.removeAttribute('style');
+    area.innerHTML = '';
+    area.style.display = 'flex';
+    area.style.flexWrap = 'wrap';
+    area.style.gap = '8px';
+    area.style.padding = '10px';
+    area.style.maxHeight = '240px';
+    area.style.overflowY = 'auto';
+    area.style.alignContent = 'flex-start';
+
+    const activeBtn = document.querySelector('.combo-tab-btn.active');
+    const tabName = document.body.dataset.xvThread === 'group' ? 'my-sticker' : (activeBtn?.dataset.tab || 'my-sticker');
+
+    // 统一尺寸，5 个一行
+    const ITEM_SIZE = '52px';
+
+    // 点击表情 → 发送
+    function sendSticker(src) {
+        if (window.XavierConversations?.sendFromComposer({sender:'user', image:src, type:'sticker', isSticker:true})) {
+            document.getElementById('user-sticker-picker').classList.remove('active');
+            return;
+        }
+        const isBatch = (typeof isBatchMode !== 'undefined') && isBatchMode;
+        if (isBatch) {
+            batchMessages.push({ id: Date.now() + batchMessages.length, text: '', image: src, type: 'sticker' });
+            updateBatchPreview();
+            showNotification('已添加到批量发送', 'success', 1200);
+        } else {
+            const message = addMessage({
+                id: Date.now(),
+                sender: 'user',
+                text: '',
+                timestamp: new Date(),
+                image: src,
+                status: 'sent',
+                type: 'sticker',      // ← 从 normal 改为 sticker
+                isSticker: true       // ← 双保险
+            });
+            playSound('send');
+            if (message.chatBlockTipId) {
+                document.getElementById('user-sticker-picker').classList.remove('active');
+                return;
+            }
+            const delayRange = settings.replyDelayMax - settings.replyDelayMin;
+            const randomDelay = settings.replyDelayMin + Math.random() * delayRange;
+            if (window._pendingReplyTimer) clearTimeout(window._pendingReplyTimer);
+            window._pendingReplyTimer = setTimeout(() => {
+                window._pendingReplyTimer = null;
+                simulateReply();
+            }, randomDelay);
+        }
+        document.getElementById('user-sticker-picker').classList.remove('active');
+    }
+
+    // 图片格子
+    function addStickerItem(src) {
         const item = document.createElement('div');
         item.className = 'picker-item';
-        item.innerHTML = `<img src="${src}" style="width:100%; height:100%; object-fit:cover; border-radius:6px;">`;
+        item.style.cssText = `
+            width: ${ITEM_SIZE};
+            height: ${ITEM_SIZE};
+            flex: 0 0 ${ITEM_SIZE};
+            border-radius: 8px;
+            overflow: hidden;
+            cursor: pointer;
+            background: var(--secondary-bg);
+        `;
+        item.innerHTML = `<img src="${src}" style="width:100%;height:100%;object-fit:cover;display:block;">`;
+        item.onclick = () => sendSticker(src);
+        area.appendChild(item);
+    }
+
+    // Emoji 格子
+    function addEmojiItem(emoji) {
+        const item = document.createElement('div');
+        item.className = 'picker-item';
+        item.style.cssText = `
+            width: ${ITEM_SIZE};
+            height: ${ITEM_SIZE};
+            flex: 0 0 ${ITEM_SIZE};
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 24px;
+            background: var(--secondary-bg);
+            border-radius: 8px;
+        `;
+        item.textContent = emoji;
         item.onclick = () => {
-            if (isBatchMode) {
-                batchMessages.push({ id: Date.now() + batchMessages.length, text: '', image: src });
-                updateBatchPreview();
-                showNotification('已添加到批量发送', 'success', 1200);
-            } else {
-                addMessage({
-                    id: Date.now(),
-                    sender: 'user',
-                    text: '',
-                    timestamp: new Date(),
-                    image: src,
-                    status: 'sent',
-                    type: 'normal'
-                });
-                playSound('send');
-                
-                const delayRange = settings.replyDelayMax - settings.replyDelayMin;
-                const randomDelay = settings.replyDelayMin + Math.random() * delayRange;
-                if (window._pendingReplyTimer) clearTimeout(window._pendingReplyTimer);
-                window._pendingReplyTimer = setTimeout(() => { window._pendingReplyTimer = null; simulateReply(); }, randomDelay);
-            }
+            const input = document.getElementById('message-input');
+            input.value += emoji;
             document.getElementById('user-sticker-picker').classList.remove('active');
+            input.focus();
         };
         area.appendChild(item);
-    });
+    }
+
+    // ── 「对方」标签 ──
+    if (tabName === 'partner-sticker') {
+        const partner = window.StickerAssets?.available() || [];
+        if (partner.length === 0) {
+            area.style.display = 'flex';
+            area.style.flexDirection = 'column';
+            area.style.alignItems = 'center';
+            area.style.justifyContent = 'center';
+            area.style.minHeight = '180px';
+            area.style.padding = '20px';
+            area.innerHTML = `
+                <i class="fas fa-image" style="font-size:36px;opacity:0.3;margin-bottom:12px;color:var(--text-secondary);"></i>
+                <div style="font-size:13px;text-align:center;line-height:1.7;color:var(--text-secondary);">
+                    对方表情库还是空的哦<br>
+                    <span style="font-size:11px;opacity:0.7;">请去「高级功能」→「自定义回复」中添加</span>
+                </div>`;
+            return;
+        }
+        partner.forEach(src => addStickerItem(src));
+        return;
+    }
+
+    // ── 「我」标签 ──
+    // 1. 系统 emoji
+    const sysEmojis = (typeof CONSTANTS !== 'undefined' && CONSTANTS.REPLY_EMOJIS) ? CONSTANTS.REPLY_EMOJIS : [];
+    sysEmojis.forEach(addEmojiItem);
+
+    // 2. 自定义 emoji
+    const customEmojiList = (typeof customEmojis !== 'undefined' && Array.isArray(customEmojis)) ? customEmojis : [];
+    customEmojiList.forEach(addEmojiItem);
+
+    // 3. 我的表情库
+    const mine = (typeof window.myStickerLibrary !== 'undefined' && Array.isArray(window.myStickerLibrary)) ? window.myStickerLibrary : [];
+    mine.forEach(src => addStickerItem(src));
 }
 
 function showPokeTab() {
     const area = document.getElementById('combo-content-area');
+    if (!area) return;
+
+    // 基础布局
+    area.removeAttribute('style');
     area.innerHTML = '';
     area.style.display = 'flex';
     area.style.flexDirection = 'column';
     area.style.gap = '8px';
-    
-    const quickPokes = customPokes.slice(0, 6);
-    
-    quickPokes.forEach(pokeText => {
+    area.style.padding = '10px';
+
+    // ====== 1. 顶部「自定义动作」按钮 ======
+    const customTopBtn = document.createElement('button');
+    customTopBtn.innerHTML = '<i class="fas fa-pen"></i> 自定义动作';
+    customTopBtn.style.cssText = `
+        padding: 12px 16px;
+        background: linear-gradient(135deg, var(--accent-color), rgba(var(--accent-color-rgb),0.75));
+        color: #fff;
+        border: none;
+        border-radius: 12px;
+        cursor: pointer;
+        font-weight: 600;
+        font-size: 14px;
+        width: 100%;
+        letter-spacing: 0.5px;
+        box-shadow: 0 4px 14px rgba(var(--accent-color-rgb), 0.28);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+    `;
+    customTopBtn.onclick = () => {
+        document.getElementById('user-sticker-picker').classList.remove('active');
+        if (typeof DOMElements !== 'undefined' && DOMElements.pokeModal) {
+            showModal(DOMElements.pokeModal.modal, DOMElements.pokeModal.input);
+        } else {
+            const pm = document.getElementById('poke-modal');
+            if (pm) pm.style.display = 'flex';
+        }
+    };
+    area.appendChild(customTopBtn);
+
+    // ====== 2. 快捷动作分组标题 ======
+    const sectionTitle = document.createElement('div');
+    sectionTitle.textContent = '快捷动作';
+    sectionTitle.style.cssText = `
+        font-size: 12px;
+        color: var(--text-secondary);
+        letter-spacing: 1px;
+        margin: 6px 0 2px 4px;
+        opacity: 0.75;
+    `;
+    area.appendChild(sectionTitle);
+
+    // ====== 3. 快捷动作列表 ======
+    const pokeList = (typeof customPokes !== 'undefined' && Array.isArray(customPokes) && customPokes.length)
+        ? customPokes
+        : [
+            '拍了拍对方的头',
+            '戳了戳对方的脸颊',
+            '抱住了对方',
+            '给对方比了个心'
+          ];
+
+    pokeList.slice(0, 6).forEach(pokeText => {
         const cleanPokeText = (typeof window._sanitizePokeTextForDisplay === 'function')
             ? window._sanitizePokeTextForDisplay(pokeText)
             : pokeText;
+
         const btn = document.createElement('button');
-        btn.textContent = cleanPokeText;
+        btn.innerHTML = `<span style="color:var(--accent-color);opacity:0.7;margin-right:6px;">✦</span>${cleanPokeText}`;
         btn.style.cssText = `
-            padding: 10px 14px;
+            padding: 11px 14px;
             background: linear-gradient(135deg, var(--secondary-bg), rgba(var(--accent-color-rgb),0.04));
             border: 1px solid rgba(var(--accent-color-rgb),0.15);
             border-radius: 12px;
@@ -511,42 +628,13 @@ function showPokeTab() {
             btn.style.transform = '';
         });
         btn.onclick = () => {
-            addMessage({
-                id: Date.now(), 
-                text: _formatPokeText(`${settings.myName} ${cleanPokeText}`), 
-                timestamp: new Date(), 
-                type: 'system'
-            });
+            sendPokeAction(`${settings.myName} ${cleanPokeText}`);
             document.getElementById('user-sticker-picker').classList.remove('active');
-            const delayRange = settings.replyDelayMax - settings.replyDelayMin;
-            const randomDelay = settings.replyDelayMin + Math.random() * delayRange;
-            setTimeout(simulateReply, randomDelay);
         };
         area.appendChild(btn);
     });
-    
-    const customBtn = document.createElement('button');
-    customBtn.innerHTML = '<i class="fas fa-edit"></i> 自定义拍一拍';
-    customBtn.style.cssText = `
-        padding: 11px 14px;
-        background: linear-gradient(135deg, var(--accent-color), rgba(var(--accent-color-rgb),0.8));
-        color: #fff;
-        border: none;
-        border-radius: 12px;
-        cursor: pointer;
-        font-weight: 600;
-        font-size: 13px;
-        width: 100%;
-        letter-spacing: 0.3px;
-        margin-top: 4px;
-        box-shadow: 0 4px 14px rgba(var(--accent-color-rgb), 0.25);
-    `;
-    customBtn.onclick = () => {
-        document.getElementById('user-sticker-picker').classList.remove('active');
-        showModal(DOMElements.pokeModal.modal, DOMElements.pokeModal.input);
-    };
-    area.appendChild(customBtn);
 }
+
         function initCoreListeners() {
 
 
@@ -957,7 +1045,7 @@ var statusPool = [
         localStorage.setItem('_dgUserSalt', userSalt);
     }
     var seed = 0;
-    var saltedKey = todayKey + userSalt;
+    var saltedKey = (window.XavierConversations?.homeKey(todayKey) || todayKey) + userSalt;
     for (var si = 0; si < saltedKey.length; si++) seed += saltedKey.charCodeAt(si) * (si + 1);
     function seededRandDg(s, offset) {
         var x = Math.sin(s * 9301 + offset * 49297 + 233) * 1000003;
@@ -965,7 +1053,7 @@ var statusPool = [
     }
     var defaultWeather = weathers[Math.floor(seededRandDg(seed, 0) * weathers.length)];
     var customWeatherKey = 'customWeather_' + now.getFullYear() + '_' + month + '_' + day;
-    var weather = localStorage.getItem(customWeatherKey) || defaultWeather;
+    var weather = localStorage.getItem(window.XavierConversations?.homeKey(customWeatherKey) || customWeatherKey) || defaultWeather;
 
     // 混合系统预设 + 用户自定义状态池
     var userStatusPool = [];
@@ -989,11 +1077,11 @@ function _buildDailyGreeting() {
         var now = new Date();
         var todayStr = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0') + '-' + String(now.getDate()).padStart(2,'0');
 
-        var moodDataRaw = window.moodData || {};
-        var todayMood = moodDataRaw[todayStr];
+        checkPartnerDailyMood();
+        var todayMood = moodForHomeRole(todayStr) || {};
         var allMoods = (typeof getAllMoodOptions === 'function') ? getAllMoodOptions() : [];
 
-        var pName = (typeof settings !== 'undefined' && settings.partnerName) ? settings.partnerName : '梦角';
+        var pName = window.XavierConversations?.homeProfile()?.partnerName || settings.partnerName || '梦角';
         var mName = (typeof settings !== 'undefined' && settings.myName) ? settings.myName : '我';
 
         var partnerMoodText = pName + ' 今天还没有记录';
@@ -1022,7 +1110,8 @@ function _buildDailyGreeting() {
         var now2 = new Date();
         var dailySeed = now2.getFullYear() * 10000 + (now2.getMonth()+1) * 100 + now2.getDate();
         function seededRandom(seed) { return (Math.abs(Math.sin(seed * 9301 + 49297) * 233280) % 233280) / 233280; }
-        var todaySeedForText = dailySeed;
+        var roleSalt = window.XavierConversations?.homeKey('') || '';
+        var todaySeedForText = dailySeed + Array.from(roleSalt).reduce((sum, ch, index) => sum + ch.charCodeAt(0) * (index + 1), 0);
 
         var defaultTitles = festival ? [(festival.name + '快乐')] : [timeLabel, '今天也要开心哦', '你在我心里呀', '想你'];
         var defaultNotes = festival ? [festival.note] : ['今天也要元气满满，我在这里陪着你 ✦', '每一天都因为有你而特别 ✦', '想到你就觉得很安心 ✦', '你是我最喜欢的人 ✦'];
@@ -1345,22 +1434,10 @@ function applyDgOverlayBg(data, tintOpacity) {
 })();
 
 window.switchToAnnouncementPanel = function() {
-    var listArea = document.getElementById('custom-replies-list');
+    setReplyLibraryPanel('announcement');
     var annPanel = document.getElementById('announcement-panel');
-    var toolbar = document.getElementById('cr-toolbar');
-    var batchToolbar = document.getElementById('batch-ops-toolbar');
-    var subTabs = document.getElementById('cr-sub-tabs');
-    var addBtn = document.getElementById('add-custom-reply');
     var titleEl = document.getElementById('cr-modal-title');
-    // 隐藏并清空列表区域，彻底清除 emoji/sticker/字卡等残留内容
-    if (listArea) { listArea.style.display = 'none'; listArea.innerHTML = ''; listArea.className = 'content-list-area'; }
-    // 隐藏并清空批量操作工具栏，防止工具栏内容残留
-    if (batchToolbar) { batchToolbar.style.display = 'none'; batchToolbar.innerHTML = ''; }
-    // 隐藏并清空 sub tabs，防止 tab 按钮残留
-    if (subTabs) { subTabs.style.display = 'none'; subTabs.innerHTML = ''; }
-    if (annPanel) { annPanel.style.display = 'block'; annPanel.scrollTop = 0; }
-    if (toolbar) toolbar.style.display = 'none';
-    if (addBtn) addBtn.style.display = 'none';
+    if (annPanel) annPanel.scrollTop = 0;
     if (titleEl) titleEl.textContent = '今日公告配置';
     var customData = {};
     try { customData = JSON.parse(localStorage.getItem('dg_custom_data') || '{}'); } catch(e2) {}
@@ -1569,6 +1646,13 @@ window.closeDailyGreeting = function() {
             }, 320);
         }
         localStorage.setItem('dailyGreetingShown', new Date().toDateString());
+        if (typeof window.triggerPeriodReminder === 'function') {
+            window.triggerPeriodReminder();
+        }
+        // 👇 新增：关闭公告后检测并显示爱心弹窗
+        if (typeof window.showImportantDayModalIfNeeded === 'function') {
+            window.showImportantDayModalIfNeeded();
+        }
     } catch(e) {}
 };
 
@@ -1613,3 +1697,103 @@ window.tryShowDailyGreeting = function() {
     } catch(e) { console.warn('Daily greeting show error:', e); }
 };
 
+
+// 表情面板 tab 切换
+(function bindComboTabs() {
+    function bind() {
+        document.querySelectorAll('.combo-tab-btn').forEach(btn => {
+            if (btn._bound) return;
+            btn._bound = true;
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.combo-tab-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                if (btn.dataset.tab === 'change' && typeof window.showChangeTab === 'function') {
+                    window.showChangeTab();
+                    return;
+                }
+                if (typeof renderComboMenu === 'function') renderComboMenu();
+            });
+        });
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bind);
+    } else {
+        bind();
+    }
+    setTimeout(bind, 1500);   // 保险起见再绑一次
+})();
+
+/* ===== 梦角自由造句 · 设置面板接线 ===== */
+(function () {
+  function $id(id) { return document.getElementById(id); }
+
+  function syncUI() {
+    if (!window.DreamFree) return;
+    const cfg = window.DreamFree.loadCfg();
+    const toggle = $id('dreamfree-toggle');
+    if (!toggle) return;
+    toggle.classList.toggle('active', cfg.enabled);
+    const detail = $id('dreamfree-detail');
+    if (detail) detail.style.display = cfg.enabled ? 'block' : 'none';
+    const prob = $id('dreamfree-prob');
+    if (prob) prob.value = cfg.prob;
+    const probVal = $id('dreamfree-prob-val');
+    if (probVal) probVal.textContent = cfg.prob + '%';
+    const punct = $id('dreamfree-punct-toggle');
+    if (punct) punct.classList.toggle('active', cfg.punctOn);
+    $id('dreamfree-saved-toggle')?.classList.toggle('active', cfg.useSaved);
+    $id('collect-dream-replies-toggle')?.classList.toggle('active', settings.collectDreamReplies !== false);
+  }
+
+  function set(k, v) {
+    if (!window.DreamFree) return;
+    const cfg = window.DreamFree.loadCfg();
+    cfg[k] = v;
+    window.DreamFree.saveCfg(cfg);
+  }
+
+  function bind() {
+    const toggle = $id('dreamfree-toggle');
+    if (!toggle || toggle.__dfBound) return;
+    toggle.__dfBound = true;
+
+    $id('collect-dream-replies-toggle')?.addEventListener('click', () => {
+      settings.collectDreamReplies = settings.collectDreamReplies === false;
+      throttledSaveData();
+      syncUI();
+    });
+
+    toggle.addEventListener('click', () => {
+      const cfg = window.DreamFree.loadCfg();
+      set('enabled', !cfg.enabled);
+      syncUI();
+    });
+    const prob = $id('dreamfree-prob');
+    if (prob) prob.addEventListener('input', e => {
+      const v = +e.target.value;
+      const el = $id('dreamfree-prob-val');
+      if (el) el.textContent = v + '%';
+      set('prob', v);
+    });
+    $id('dreamfree-saved-toggle')?.addEventListener('click', () => {
+      set('useSaved', !window.DreamFree.loadCfg().useSaved);
+      syncUI();
+    });
+    const punct = $id('dreamfree-punct-toggle');
+    if (punct) punct.addEventListener('click', () => {
+      const cfg = window.DreamFree.loadCfg();
+      set('punctOn', !cfg.punctOn);
+      syncUI();
+    });
+  }
+
+  // 每次打开聊天设置时同步一次状态
+  const csBtn = document.getElementById('chat-settings-btn');
+  if (csBtn) csBtn.addEventListener('click', () => setTimeout(syncUI, 50));
+  const csTabs = document.getElementById('cs-tabs');
+  if (csTabs) csTabs.addEventListener('click', () => setTimeout(syncUI, 50));
+
+  document.addEventListener('DOMContentLoaded', () => { bind(); syncUI(); });
+  // 保险：DOM 已就绪时也执行
+  setTimeout(() => { bind(); syncUI(); }, 600);
+})();

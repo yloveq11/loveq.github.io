@@ -60,16 +60,16 @@
         +       '<div class="dm-row-info"><div class="dm-row-title">后台消息推送</div><div class="dm-row-desc" id="notif-status-text">收到新消息时弹出提醒</div></div>'
         +       '<label class="dm-toggle-pill"><input type="checkbox" id="notif-permission-toggle" onchange="handleNotifToggle(this)"><span class="dm-toggle-slider"></span></label>'
         +     '</div>'
-        +     '<div class="dm-row-item" id="replay-tutorial-btn-row" style="cursor:pointer">'
-        +       '<div class="dm-row-icon slate"><i class="fas fa-compass"></i></div>'
-        +       '<div class="dm-row-info"><div class="dm-row-title">重放新手引导</div><div class="dm-row-desc">重新播放功能介绍教程</div></div>'
-        +       '<button class="dm-nav-btn" id="replay-tutorial-btn"><i class="fas fa-play"></i></button>'
-        +     '</div>'
-        +     '<div class="dm-row-item" id="open-credits-row" style="cursor:pointer">'
-        +       '<div class="dm-row-icon violet"><i class="fas fa-scroll"></i></div>'
-        +       '<div class="dm-row-info"><div class="dm-row-title">声明与致谢</div><div class="dm-row-desc">开源声明、致谢名单</div></div>'
-        +       '<button class="dm-nav-btn" id="open-credits-btn"><i class="fas fa-chevron-right"></i></button>'
-        +     '</div>'
+        +     '<button type="button" class="dm-row-item" id="open-usage-guide-btn" style="width:100%;border:0;background:transparent;text-align:left;cursor:pointer">'
+        +       '<span class="dm-row-icon slate"><i class="fas fa-book-open" aria-hidden="true"></i></span>'
+        +       '<span class="dm-row-info"><span class="dm-row-title" style="display:block">使用说明</span></span>'
+        +       '<i class="fas fa-chevron-right" aria-hidden="true" style="color:var(--text-secondary)"></i>'
+        +     '</button>'
+        +     '<button type="button" class="dm-row-item" id="open-credits-btn" style="width:100%;border:0;background:transparent;text-align:left;cursor:pointer">'
+        +       '<span class="dm-row-icon slate"><i class="fas fa-scroll" aria-hidden="true"></i></span>'
+        +       '<span class="dm-row-info"><span class="dm-row-title" style="display:block">声明与致谢</span><span class="dm-row-desc" style="display:block">开源声明、致谢名单</span></span>'
+        +       '<i class="fas fa-chevron-right" aria-hidden="true" style="color:var(--text-secondary)"></i>'
+        +     '</button>'
         +   '</div>'
 
         +   '<div class="dm-section-label danger-label"><i class="fas fa-triangle-exclamation"></i> 危险操作</div>'
@@ -142,6 +142,8 @@
     function isCorrect(mc) {
         return mc.querySelector('.dm-topbar') !== null
             && mc.querySelector('.dm-storage-card') !== null
+            && mc.querySelector('#open-credits-btn') !== null
+            && mc.querySelector('#open-usage-guide-btn') !== null
             && mc.querySelector('.dm6') === null
             && mc.querySelector('.dm6-tabs') === null;
     }
@@ -182,9 +184,33 @@
         return (b / 1048576).toFixed(2) + ' MB';
     }
 
+    // 真实可用配额：localforage 落在 IndexedDB，容量远大于早期写死的 5 MB
+    var _quotaBytes = 0;
+    function probeQuota() {
+        if (_quotaBytes > 0) return Promise.resolve(_quotaBytes);
+        if (!navigator.storage || !navigator.storage.estimate) {
+            _quotaBytes = 50 * 1024 * 1024;
+            return Promise.resolve(_quotaBytes);
+        }
+        return navigator.storage.estimate().then(function (est) {
+            _quotaBytes = (est && est.quota) ? est.quota : 50 * 1024 * 1024;
+            return _quotaBytes;
+        }).catch(function () {
+            _quotaBytes = 50 * 1024 * 1024;
+            return _quotaBytes;
+        });
+    }
+
+    function quotaLabel(bytes) {
+        return bytes >= 1073741824
+            ? (bytes / 1073741824).toFixed(1) + ' GB'
+            : Math.round(bytes / 1048576) + ' MB';
+    }
+
     function applyStats(total, msgs, cfg, media) {
-        var pct = Math.min(100, total / (5 * 1024 * 1024) * 100);
         var g = function (id) { return document.getElementById(id); };
+        var quota = _quotaBytes > 0 ? _quotaBytes : 50 * 1024 * 1024;
+        var pct = Math.min(100, total / quota * 100);
         var bar = g('dm-storage-bar');
         if (bar) {
             bar.style.width = pct.toFixed(1) + '%';
@@ -194,7 +220,7 @@
                 ? 'linear-gradient(90deg,#FF9F0A,#E07000)'
                 : 'linear-gradient(90deg,var(--accent-color),rgba(var(--accent-color-rgb),0.6))';
         }
-        if (g('dm-storage-total')) g('dm-storage-total').textContent = fmt(total) + ' / ~5 MB';
+        if (g('dm-storage-total')) g('dm-storage-total').textContent = fmt(total) + ' / ' + quotaLabel(quota);
         if (g('dm-stat-msgs'))     g('dm-stat-msgs').textContent     = fmt(msgs);
         if (g('dm-stat-settings')) g('dm-stat-settings').textContent = fmt(cfg);
         if (g('dm-stat-media'))    g('dm-stat-media').textContent    = fmt(media);
@@ -214,6 +240,7 @@
             }
             applyStats(total, msgs, cfg, media);
         };
+        probeQuota().catch(function(){});
         try {
             if (window.localforage) {
                 localforage.keys().then(function (keys) {
@@ -273,6 +300,13 @@
             if (settingsModal && typeof showModal === 'function') showModal(settingsModal);
         });
 
+        mc.querySelector('#open-credits-btn').addEventListener('click', function () {
+            var disclaimer = document.getElementById('disclaimer-modal');
+            if (!disclaimer) return;
+            hideModal(document.getElementById('data-modal'));
+            showModal(disclaimer, disclaimer.querySelector('#accept-disclaimer'));
+        });
+
         var tileFullBackup = mc.querySelector('#dm-tile-full-backup');
         if (tileFullBackup) tileFullBackup.addEventListener('click', function () { openDrawer('dm-drawer-full'); });
 
@@ -288,16 +322,37 @@
             var exportAllReal = fullDrawer.querySelector('#export-all-settings-real');
             if (exportAllReal) exportAllReal.addEventListener('click', function () {
                 closeDrawer('dm-drawer-full');
-                if (typeof exportAllData === 'function') exportAllData();
+                if (window.ChatBackup && typeof ChatBackup.exportBackupToFile === 'function') {
+                    ChatBackup.exportBackupToFile().catch(function (error) {
+                        console.error('全量备份导出失败:', error);
+                        if (typeof showNotification === 'function') showNotification('备份导出失败：' + error.message, 'error');
+                    });
+                } else if (typeof exportAllData === 'function') {
+                    exportAllData();
+                }
             });
+
             var importAllReal = fullDrawer.querySelector('#import-all-settings-real');
             if (importAllReal) importAllReal.addEventListener('click', function () {
                 closeDrawer('dm-drawer-full');
                 var inp = document.createElement('input');
                 inp.type = 'file'; inp.accept = '.json,.zip,application/json,application/zip';
-                inp.onchange = function (e) {
+                inp.onchange = async function (e) {
                     var f = e.target.files && e.target.files[0];
-                    if (f && typeof importAllData === 'function') importAllData(f);
+                    if (!f) return;
+                    if (window.ChatBackup && typeof ChatBackup.loadBackupFromFile === 'function') {
+                        try {
+                            var data = await ChatBackup.loadBackupFromFile(f);
+                            await ChatBackup.applyBackupToStorage(data);
+                            if (typeof showNotification === 'function') showNotification('导入成功，即将刷新页面', 'success');
+                            setTimeout(function() { location.reload(); }, 1200);
+                        } catch (err) {
+                            console.error(err);
+                            if (typeof showNotification === 'function') showNotification('导入失败：' + err.message, 'error');
+                        }
+                    } else if (typeof importAllData === 'function') {
+                        importAllData(f);
+                    }
                 };
                 inp.click();
             });
@@ -387,24 +442,6 @@
             inp.click();
         });
 
-        var creditsBtn = mc.querySelector('#open-credits-btn');
-        if (creditsBtn) creditsBtn.addEventListener('click', function () {
-            var dataModal = document.getElementById('data-modal');
-            if (dataModal && typeof hideModal === 'function') hideModal(dataModal);
-            var disc = document.getElementById('disclaimer-modal');
-            if (disc && typeof showModal === 'function') showModal(disc);
-        });
-
-        var tutorialBtn = mc.querySelector('#replay-tutorial-btn');
-        if (tutorialBtn) tutorialBtn.addEventListener('click', function () {
-            var dataModal = document.getElementById('data-modal');
-            if (dataModal && typeof hideModal === 'function') hideModal(dataModal);
-            if (typeof startTour === 'function') {
-                if (window.localforage && window.APP_PREFIX) {
-                    localforage.removeItem(APP_PREFIX + 'tour_seen').then(startTour).catch(startTour);
-                } else { startTour(); }
-            }
-        });
     }
 
     function onModalOpen(modal) {
@@ -478,20 +515,20 @@ function updateStorageUsageBar() {
                 Promise.all(promises).then(function(sizes) {
                     var total   = sizes.reduce(function(a,b){return a+b;},0);
                     var usedKB  = (total / 1024).toFixed(1);
-                    var maxBytes = 5 * 1024 * 1024;
-                    var pct     = Math.min(total / maxBytes * 100, 100).toFixed(1);
                     var fmt     = function(b) { return b<1024 ? b+' B' : b<1048576 ? (b/1024).toFixed(1)+' KB' : (b/1048576).toFixed(2)+' MB'; };
-
-                    if (bar) {
-                        bar.style.width = pct + '%';
-                        if (parseFloat(pct) > 80)
-                            bar.style.background = 'linear-gradient(90deg,#FF3B30,#CC0000)';
-                        else if (parseFloat(pct) > 50)
-                            bar.style.background = 'linear-gradient(90deg,#FF9F0A,#E07000)';
-                        else
-                            bar.style.background = 'linear-gradient(90deg,var(--accent-color),rgba(var(--accent-color-rgb),0.6))';
-                    }
-                    if (text) text.textContent = fmt(total) + ' / ~5 MB (' + pct + '%)';
+                    return probeQuota().then(function(quota) {
+                        var pct = Math.min(total / quota * 100, 100).toFixed(1);
+                        if (bar) {
+                            bar.style.width = pct + '%';
+                            if (parseFloat(pct) > 80)
+                                bar.style.background = 'linear-gradient(90deg,#FF3B30,#CC0000)';
+                            else if (parseFloat(pct) > 50)
+                                bar.style.background = 'linear-gradient(90deg,#FF9F0A,#E07000)';
+                            else
+                                bar.style.background = 'linear-gradient(90deg,var(--accent-color),rgba(var(--accent-color-rgb),0.6))';
+                        }
+                        if (text) text.textContent = fmt(total) + ' / ' + quotaLabel(quota) + ' (' + pct + '%)';
+                    });
                 });
             }).catch(function() {
                 var ls = 0;
@@ -502,7 +539,7 @@ function updateStorageUsageBar() {
                 }
                 var pct = Math.min(ls / (5*1024*1024) * 100, 100).toFixed(1);
                 if (bar) bar.style.width = pct + '%';
-                if (text) text.textContent = (ls/1024).toFixed(1) + ' KB (localStorage)';
+                if (text) text.textContent = (ls/1024).toFixed(1) + ' KB (localStorage，上限约 5 MB)';
             });
         } else {
             if (text) text.textContent = '暂无数据';
@@ -532,17 +569,42 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
+window._notificationSW = null;
+if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+        window._notificationSW = reg;
+    }).catch(function () {});
+}
+
 window._sendPartnerNotification = function(title, body) {
     try {
         if (localStorage.getItem('notifEnabled') !== '1') return;
         if (!('Notification' in window)) return;
         if (Notification.permission !== 'granted') return;
-        if (!document.hidden) return;
-        new Notification(title || '传讯', {
+        var opts = {
             body: body || '对方发来了消息',
             icon: (document.querySelector('#partner-avatar img') || {}).src,
+            badge: (document.querySelector('#partner-avatar img') || {}).src,
             tag: 'partner-msg',
             renotify: true
+        };
+        // 只有正在聊天页看着的时候才不打扰，其余情况都弹
+        var looking = !document.hidden && document.body.dataset.hsPage === 'chat' && !window.HomeShell?.modalOpen?.();
+        if (looking) return;
+        // 有 Service Worker 时优先用 SW 弹，能穿透标签页切后台的情况
+        var reg = window._notificationSW;
+        if (!reg || !reg.active) {
+            navigator.serviceWorker?.getRegistration().then(function (r) {
+                if (!r || !r.active) { try { new Notification(title || '传讯', opts); } catch (e) {} return; }
+                window._notificationSW = r;
+                r.showNotification(title || '传讯', opts).catch(function () {});
+            }).catch(function () {
+                try { new Notification(title || '传讯', opts); } catch (e) {}
+            });
+            return;
+        }
+        reg.showNotification(title || '传讯', opts).catch(function () {
+            try { new Notification(title || '传讯', opts); } catch (e) {}
         });
     } catch(e) {}
 };
@@ -562,7 +624,7 @@ window.handleNotifToggle = function(checkbox) {
                 try { new Notification('传讯通知已开启 ✨', { body: '你现在可以在后台收到消息提醒了', tag: 'notif-test' }); } catch(e) {}
             } else if (perm === 'denied') {
                 checkbox.checked = false;
-                if (statusEl) statusEl.textContent = '❌ 权限被拒绝，请自行搜索如何开启';
+                if (statusEl) statusEl.textContent = '❌ 已被浏览器屏蔽。点地址栏左侧的锁图标 → 通知 → 允许，然后刷新页面重试';
                 localStorage.setItem('notifEnabled', '0');
             } else {
                 checkbox.checked = false;
@@ -591,7 +653,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (toggle.checked) {
         statusEl.textContent = '✅ 已开启 — 当页面在后台时，收到消息会弹出系统通知';
     } else if ('Notification' in window && Notification.permission === 'denied') {
-        statusEl.textContent = '❌ 通知权限已被浏览器屏蔽，请自行搜索如何开启';
+        statusEl.textContent = '❌ 已被浏览器屏蔽。点地址栏左侧的锁图标 → 通知 → 允许，然后刷新页面重试';
     } else {
         statusEl.textContent = '关闭状态 — 开启后可在后台接收消息提醒';
     }

@@ -6,9 +6,36 @@
     'use strict';
 
     var MIN_MEDIA_CHARS = 800;
+    var restoring = false;
+    var musicDurationSuffix = 'musicTogetherMilliseconds';
 
-    function escapeRe(s) {
-        return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    function mergeMusicDurations(target, source, sourceId, targetId) {
+        if (typeof source === 'string') {
+            try { source = JSON.parse(source); }
+            catch { return target; }
+        }
+        if (!source || typeof source !== 'object' || Array.isArray(source)) return target;
+        for (var [id, value] of Object.entries(source)) {
+            if (!id || !Number.isFinite(value) || value <= 0) continue;
+            var roleId = sourceId && targetId && id === sourceId ? targetId : id;
+            target[roleId] = Math.max(target[roleId] || 0, value);
+        }
+        return target;
+    }
+
+    async function persistMusicDurations(values) {
+        var key = APP_PREFIX + musicDurationSuffix;
+        var save = async function () {
+            var totals = mergeMusicDurations(Object.create(null), await localforage.getItem(key));
+            mergeMusicDurations(totals, safeGetItem(key));
+            mergeMusicDurations(totals, values);
+            await localforage.setItem(key, { ...totals });
+            // Another tab may have checkpointed while IndexedDB was writing.
+            mergeMusicDurations(totals, safeGetItem(key));
+            safeSetItem(key, JSON.stringify(totals));
+            return totals;
+        };
+        return navigator.locks?.request(key, save) ?? save();
     }
 
     function isDataMediaUrl(s) {
@@ -154,24 +181,125 @@
         }
     }
 
-    function inferBackupSessionId(lfKeys, appPrefix) {
-        var pfx = appPrefix || (typeof APP_PREFIX !== 'undefined' ? APP_PREFIX : 'CHAT_APP_V3_');
-        var skipParts = ['MIGRATION', 'sessionList', 'lastSessionId', 'customThemes', 'themeSchemes'];
-        for (var i = 0; i < lfKeys.length; i++) {
-            var sk = lfKeys[i];
-            if (!sk || !sk.startsWith(pfx)) continue;
-            if (skipParts.some(function (s) { return sk.startsWith(pfx + s); })) continue;
-            var after = sk.slice(pfx.length);
-            var u = after.indexOf('_');
-            if (u > 0) return after.slice(0, u);
+    function inferBackupSessionId(keys, appPrefix) {
+        var suffixes = ['_chatSettings', '_chatMessages', '_customEmojis', '_multiCharacterConversations'];
+        for (var key of keys) {
+            if (!key.startsWith(appPrefix)) continue;
+            var suffix = suffixes.find(function (name) { return key.endsWith(name); });
+            if (suffix) return key.slice(appPrefix.length, -suffix.length) || null;
         }
         return null;
     }
 
-    function remapLfKey(key, oldSid, newSid, appPrefix) {
-        if (!oldSid || !newSid || oldSid === newSid || !key) return key;
-        var re = new RegExp(escapeRe(oldSid), 'g');
-        return key.replace(re, newSid);
+    function remapStorageKey(key, sourcePrefix, targetPrefix, sourceId, targetId) {
+        if (!key.startsWith(sourcePrefix)) return key;
+        var suffix = key.slice(sourcePrefix.length);
+        var sessionPrefix = sourceId + '_';
+        if (sourceId && targetId && suffix.startsWith(sessionPrefix)) {
+            suffix = targetId + '_' + suffix.slice(sessionPrefix.length);
+        }
+        return targetPrefix + suffix;
+    }
+
+    function remapSessionReferences(key, value, oldId, newId, prefix) {
+        if (!oldId || !newId || String(oldId) === String(newId)) return value;
+        var role = function (id) { return id != null && String(id) === String(oldId) ? newId : id; };
+        var mapEntries = function (entries, convert) {
+            return Array.isArray(entries) ? entries.map(function (item) { return item && convert(item); }) : entries;
+        };
+        var linkQaRole = function (item) {
+            return item?.roleId == null ? item : { ...item, roleId: role(item.roleId) };
+        };
+        var messages = function (items) {
+            return mapEntries(items, function (msg) {
+                var entry = { ...linkQaRole(msg) };
+                for (var field of ['qaSurvey', 'memoryMatchResult', 'activityInvite', 'musicInvite']) {
+                    if (msg[field]) entry[field] = linkQaRole(msg[field]);
+                }
+                return entry;
+            });
+        };
+        if (key.startsWith(prefix) && key.endsWith('_chatMessages')) return messages(value);
+        if (key.startsWith(prefix) && key.endsWith('_qaData') && value) {
+            var history = function (group) {
+                return group ? { ...group, history: mapEntries(group.history, linkQaRole) } : group;
+            };
+            var survey = function (group) {
+                return group ? { ...history(group), currentPending: linkQaRole(group.currentPending) } : group;
+            };
+            var mine = value.myQuestions;
+            return {
+                ...value,
+                ...(mine ? { myQuestions: {
+                    ...history(mine), pending: mapEntries(mine.pending, linkQaRole), currentPending: linkQaRole(mine.currentPending)
+                } } : {}),
+                ...(value.yesNo ? { yesNo: history(value.yesNo) } : {}),
+                ...(value.surveys ? { surveys: { slow: survey(value.surveys.slow), fast: survey(value.surveys.fast) } } : {})
+            };
+        }
+        if (key === prefix + 'characterSessionAnchor' || key === prefix + 'lastSessionId') return role(value);
+        if (key === prefix + 'sessionList') {
+            return mapEntries(value, function (entry) { return { ...entry, id: role(entry.id) }; });
+        }
+        if (key === 'momentProfileSignatures' && value && Object.hasOwn(value, oldId)) {
+            const updated = { ...value };
+            updated[newId] ??= updated[oldId];
+            delete updated[oldId];
+            return updated;
+        }
+        if (key === 'moments') {
+            return mapEntries(value, function (moment) {
+                const linkRole = function (item, field) {
+                    return item && item[field] != null ? { ...item, [field]: role(item[field]) } : item;
+                };
+                return {
+                    ...linkRole(moment, 'partnerId'),
+                    comments: mapEntries(moment.comments, function (comment) { return linkRole(comment, 'partnerId'); }),
+                    likes: mapEntries(moment.likes, function (like) { return linkRole(like, 'roleId'); })
+                };
+            });
+        }
+        if (key.startsWith(prefix) && key.endsWith('_chatSettings') && value) {
+            var restoredSettings = { ...value };
+            if (Array.isArray(value.messageCards)) {
+                var linkCardRole = function (item) {
+                    return item?.partnerId == null ? item : { ...item, partnerId: role(item.partnerId) };
+                };
+                restoredSettings.messageCards = mapEntries(value.messageCards, function (card) {
+                    return {
+                        ...linkCardRole(card),
+                        ...(card.reply ? { reply: linkCardRole(card.reply) } : {}),
+                        ...(card.otherReplies ? { otherReplies: mapEntries(card.otherReplies, linkCardRole) } : {})
+                    };
+                });
+            }
+            if (value.imagePool?.roles) {
+                var pools = Object.fromEntries(Object.entries(value.imagePool.roles).map(function ([id, pool]) {
+                    return [role(id), pool];
+                }));
+                restoredSettings.imagePool = { ...value.imagePool, roles: pools };
+            }
+            return restoredSettings;
+        }
+        if (key.startsWith(prefix) && key.endsWith('_multiCharacterConversations') && value) {
+            return {
+                ...value,
+                selected: role(value.selected),
+                roles: mapEntries(value.roles, function (entry) {
+                    return { ...entry, id: role(entry.id), ...(entry.messages ? { messages: messages(entry.messages) } : {}) };
+                }),
+                groups: mapEntries(value.groups, function (group) {
+                    return { ...group, members: mapEntries(group.members, role), messages: messages(group.messages) };
+                }),
+                removed: mapEntries(value.removed, function (entry) { return { ...entry, id: role(entry.id) }; })
+            };
+        }
+        if (key.startsWith(prefix) && key.endsWith('_stickerLibraryShared')) {
+            return mapEntries(value, function (entry) {
+                return { ...entry, roles: mapEntries(entry.roles, role) };
+            });
+        }
+        return value;
     }
 
     /** 与 group-chat 导出勾选项一致：未勾选的模块对应键名子串会被排除 */
@@ -182,7 +310,7 @@
         if (!flags.inclThemes) p.push('backgroundGallery', 'chatBackground', 'partnerAvatar', 'myAvatar', 'playerCover');
         if (!flags.inclMsgs) p.push('chatMessages');
         if (!flags.inclSet) p.push('chatSettings', 'partnerPersonas', 'showPartnerNameInChat');
-        if (!flags.inclCustom) p.push('customReplies', 'customPokes', 'customStatuses', 'customMottos', 'customIntros', 'customEmojis', 'customReplyGroups', 'customPokeGroups', 'customStatusGroups');
+        if (!flags.inclCustom) p.push('customPartnerMoods', 'customReplies', 'customPokes', 'customStatuses', 'customMottos', 'customIntros', 'customEmojis', 'customReplyGroups', 'customPokeGroups', 'customStatusGroups');
         if (!flags.inclAnn) p.push('anniversaries');
         if (!flags.inclThemes) p.push('customThemes', 'themeSchemes');
         if (!flags.inclDg) p.push('dg_custom_data', 'dg_status_pool', 'weekly_fortune', 'daily_fortune', 'customWeather_');
@@ -191,6 +319,16 @@
 
     function shouldSkipKeyGroupChat(key, flags) {
         if (!key) return true;
+
+        var forceInclude = [
+            'moments', 'incoming', 'outbox', 'envelope',
+            'period', 'periodRecords', 'period_records',
+            'sticker'          // ← 只需这一个词
+        ];
+        if (forceInclude.some(function(p) { return key.indexOf(p) !== -1; })) {
+            return false;
+        }
+
         if (key.startsWith('annHeaderBg_')) return true;
         if (key.indexOf('dg_header_bg') !== -1 || key.indexOf('dg_overlay_bg') !== -1) return true;
         var patterns = buildModuleSkipPatterns(flags || {});
@@ -203,9 +341,15 @@
     async function buildBackupPayload(flags) {
         flags = flags || {
             inclMsgs: true, inclSet: true, inclCustom: true, inclAnn: true,
-            inclThemes: true, inclDg: true, inclStickers: false
+            inclThemes: true, inclDg: true, inclStickers: true
         };
+        if (restoring) throw new Error('正在恢复备份，请稍后再导出。');
+        if (typeof waitForAppDataSaves === 'function') await waitForAppDataSaves();
+        await global.MusicInvite?.flushDuration?.();
+        if (typeof saveData === 'function' && typeof SESSION_ID !== 'undefined' && SESSION_ID) await saveData();
+
         var lfData = {};
+        var state = { store: {}, map: new Map(), n: 0 };
         var keys = await localforage.keys();
         for (var i = 0; i < keys.length; i++) {
             var key = keys[i];
@@ -213,6 +357,14 @@
             try {
                 var rawVal = await localforage.getItem(key);
                 if (rawVal === null || rawVal === undefined) continue;
+                if (key.startsWith('voice_blob_')) {
+                    if (rawVal instanceof Blob && rawVal.size) {
+                        var id = 'm' + state.n++;
+                        state.store[id] = binaryToDataUrl(rawVal.type, new Uint8Array(await rawVal.arrayBuffer()));
+                        lfData[key] = { __mRef: id };
+                    }
+                    continue;
+                }
                 lfData[key] = deepCloneJsonSafe(rawVal);
             } catch (e) { console.warn('[backup] 读取失败', key, e); }
         }
@@ -224,7 +376,19 @@
                 lsData[lk] = localStorage.getItem(lk);
             } catch (e2) {}
         }
-        var state = { store: {}, map: new Map(), n: 0 };
+        if (typeof getStorageKey === 'function' && typeof SESSION_ID !== 'undefined' && SESSION_ID) {
+            if (flags.inclCustom && typeof customEmojis !== 'undefined' && Array.isArray(customEmojis) &&
+                (typeof hasLoadedCustomEmojis !== 'function' || hasLoadedCustomEmojis())) {
+                lfData[getStorageKey('customEmojis')] = customEmojis.slice();
+            }
+            if (flags.inclSet && global.settings?.imagePool) {
+                var settingsKey = getStorageKey('chatSettings');
+                lfData[settingsKey] = {
+                    ...lfData[settingsKey],
+                    imagePool: deepCloneJsonSafe(global.settings.imagePool)
+                };
+            }
+        }
         var lfOut = {};
         for (var k in lfData) {
             if (!Object.prototype.hasOwnProperty.call(lfData, k)) continue;
@@ -478,6 +642,19 @@
      * @param {{ selective?: boolean, selectedCategoryIds?: string[], categories?: array }} opt
      */
     async function applyBackupToStorage(data, opt) {
+        if (restoring) throw new Error('已有一份备份正在恢复。');
+        restoring = true;
+        try {
+            if (typeof waitForAppDataSaves === 'function') await waitForAppDataSaves();
+            await writeBackupToStorage(data, opt);
+        } catch (error) {
+            restoring = false;
+            throw error;
+        }
+        // The restore entry points reload the page after success. Keep stale autosaves blocked until then.
+    }
+
+    async function writeBackupToStorage(data, opt) {
         opt = opt || {};
         var selective = !!opt.selective;
         var mediaStore = data.mediaStore || {};
@@ -490,25 +667,43 @@
         }
 
         var lfKeys = Object.keys(lfRaw);
-        var backupSid = data.sessionId || inferBackupSessionId(lfKeys, data.appPrefix);
+        var appPfx = typeof APP_PREFIX !== 'undefined' ? APP_PREFIX : 'CHAT_APP_V3_';
+        var sourcePrefix = data.appPrefix || appPfx;
+        var backupSid = data.sessionId || lfRaw[sourcePrefix + 'characterSessionAnchor'] ||
+            lfRaw[sourcePrefix + 'lastSessionId'] || inferBackupSessionId(lfKeys, sourcePrefix);
         var curSid = typeof SESSION_ID !== 'undefined' ? SESSION_ID : null;
-        var appPfx = data.appPrefix || (typeof APP_PREFIX !== 'undefined' ? APP_PREFIX : 'CHAT_APP_V3_');
-        var needRemap = backupSid && curSid && backupSid !== curSid;
+        var failures = [];
+        var restoredEmojiLists = new Map();
+        var musicKey = sourcePrefix + musicDurationSuffix;
+        var musicTotals = mergeMusicDurations(Object.create(null), lfRaw[musicKey], backupSid, curSid);
+        mergeMusicDurations(musicTotals, lsRaw[musicKey], backupSid, curSid);
+        if (Object.keys(musicTotals).length) await persistMusicDurations(musicTotals);
 
         for (var i = 0; i < lfKeys.length; i++) {
             var lk = lfKeys[i];
-            var targetKey = needRemap ? remapLfKey(lk, backupSid, curSid, appPfx) : lk;
-            var val = inlineMediaTree(lfRaw[lk], mediaStore);
+            if (lk === musicKey) continue;
+            var targetKey = remapStorageKey(lk, sourcePrefix, appPfx, backupSid, curSid);
+            var val = remapSessionReferences(lk, inlineMediaTree(lfRaw[lk], mediaStore), backupSid, curSid, sourcePrefix);
+            if (lk.startsWith('voice_blob_')) {
+                var audio = dataUrlToBinary(val);
+                if (!audio?.bytes.length) continue;
+                val = new Blob([audio.bytes], { type: audio.mime });
+            }
             try {
                 await localforage.setItem(targetKey, val);
+                if (targetKey.startsWith(appPfx) && targetKey.endsWith('_customEmojis') && Array.isArray(val)) {
+                    restoredEmojiLists.set(targetKey + 'Backup', val);
+                }
             } catch (e) {
+                failures.push(targetKey);
                 console.warn('[backup] 写入失败', targetKey, e);
             }
         }
 
         for (var k in lsRaw) {
             if (!Object.prototype.hasOwnProperty.call(lsRaw, k)) continue;
-            var targetLsKey = needRemap ? remapLfKey(k, backupSid, curSid, appPfx) : k;
+            if (k === musicKey) continue;
+            var targetLsKey = remapStorageKey(k, sourcePrefix, appPfx, backupSid, curSid);
             try {
                 var lsv = processLocalStorageValueForImport(lsRaw[k], mediaStore);
                 if (typeof lsv === 'string' && lsv.indexOf('data:image/') === 0 && lsv.length > 2000) continue;
@@ -518,29 +713,20 @@
             }
         }
 
-        // 修复 sessionList 中的会话 ID：键已被 remap，但值里的 id 字段还是旧 sessionId
-        if (needRemap) {
+        for (var [shadowKey, items] of restoredEmojiLists) {
             try {
-                var slKey = appPfx + 'sessionList';
-                var sl = await localforage.getItem(slKey);
-                if (Array.isArray(sl)) {
-                    var remappedSl = sl.map(function(s) {
-                        if (s && s.id === backupSid) {
-                            var copy = {};
-                            for (var p in s) { if (Object.prototype.hasOwnProperty.call(s, p)) copy[p] = s[p]; }
-                            copy.id = curSid;
-                            return copy;
-                        }
-                        return s;
-                    });
-                    await localforage.setItem(slKey, remappedSl);
-                }
-            } catch (e4) {}
+                localStorage.removeItem(shadowKey);
+                localStorage.setItem(shadowKey, JSON.stringify({ items: items }));
+            } catch (error) {
+                console.warn('[backup] Emoji 备用存储写入失败', error);
+            }
         }
 
-        if (typeof APP_PREFIX !== 'undefined' && typeof SESSION_ID !== 'undefined') {
-            try { await localforage.setItem(APP_PREFIX + 'lastSessionId', SESSION_ID); } catch (e3) {}
+        if (curSid) {
+            await localforage.setItem(appPfx + 'lastSessionId', curSid);
+            await localforage.setItem(appPfx + 'characterSessionAnchor', curSid);
         }
+        if (failures.length) throw new Error('有 ' + failures.length + ' 项数据未能写入，请重试恢复。');
     }
 
     function isFullBackupShape(d) {
@@ -554,6 +740,7 @@
     }
 
     global.ChatBackup = {
+        persistMusicDurations: persistMusicDurations,
         MIN_MEDIA_CHARS: MIN_MEDIA_CHARS,
         extractMediaTree: extractMediaTree,
         inlineMediaTree: inlineMediaTree,
@@ -562,6 +749,7 @@
         loadBackupFromFile: loadBackupFromFile,
         loadBackupFromArrayBuffer: loadBackupFromArrayBuffer,
         applyBackupToStorage: applyBackupToStorage,
+        isRestoring: function () { return restoring; },
         serializeBackupV4: serializeBackupV4,
         getLfSource: getLfSource,
         isFullBackupShape: isFullBackupShape,

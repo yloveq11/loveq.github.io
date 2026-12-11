@@ -1,17 +1,33 @@
-function renderStatsContent() {
+const nonChatStatsTypes = new Set([
+    'system', 'recall', 'call-event', 'location', 'status-moment', 'status-moment-question', 'qa-live', 'memory-match-result',
+    'read-no-reply',
+    'red-packet', 'red-packet-claim', 'transfer', 'transfer-receipt', 'transfer-reminder', 'transfer-notice'
+]);
+const legacyMusicStatsReplies = new Set([
+    '我也来陪你听。', '那等下次再听吧。', '好的，那这次就算了。',
+    '换一首吧，这首听腻了。', '我给你换首歌。', '这首不太想听了，切一首。', '来，换首别的听听。', '让我切一首。',
+    '好呀，一起听。', '嗯，我陪你听。', '好啊，正想听这首。',
+    '等一下，待会儿听。', '稍后再听吧。', '先忙会儿，稍后。',
+    '这次先不听了。', '改天吧。', '换个时间吧。'
+]);
+
+function countsAsChatMessage(message) {
+    if (!message.sender || message.sender === 'system' || nonChatStatsTypes.has(message.type) ||
+        message.automaticSource || message.statusMoment || message.image ||
+        message.type === 'image' || isStickerMessage(message)) return false;
+    const text = typeof message.text === 'string' ? message.text.trim() : '';
+    if (/^(?:地点|位置)\s*[:：]/.test(text) || /^.{1,60}撤回了(?:一条)?消息[。！!]?$/u.test(text)) return false;
+    if (message.sender !== 'user' && (legacyMusicStatsReplies.has(text) || window.MomentStatus?.isLegacyReply(text))) return false;
+    return !!(text || message.type === 'voice');
+}
+
+        function renderStatsContent() {
             const statsContent = DOMElements.statsModal.content;
 
-            const partnerMessages = messages.filter(msg =>
-                msg.sender !== 'user' && msg.sender !== null &&
-                msg.text &&
-                msg.type !== 'system'
-            );
-            
-            const myMessages = messages.filter(msg =>
-                msg.sender === 'user' &&
-                msg.text &&
-                msg.type !== 'system'
-            );
+            const scope = window.XavierConversations?.statsThread();
+            const chatMessages = (scope?.entries || messages).filter(countsAsChatMessage);
+            const partnerMessages = chatMessages.filter(msg => msg.sender !== 'user');
+            const myMessages = chatMessages.filter(msg => msg.sender === 'user');
 
             if (partnerMessages.length === 0 && myMessages.length === 0) {
                 statsContent.innerHTML = `
@@ -24,9 +40,9 @@ function renderStatsContent() {
             }
 
             const getTopReplies = (msgs) => {
-                const countMap = {};
+                const countMap = Object.create(null);
                 msgs.forEach(msg => {
-                    const text = msg.text.trim();
+                    const text = typeof msg.text === 'string' ? msg.text.trim() : '';
                     if (text) {
                         countMap[text] = (countMap[text] || 0) + 1;
                     }
@@ -45,19 +61,20 @@ function renderStatsContent() {
                 const maxVal = list[0].count;
                 return list.map((item, index) => {
                     const percent = (item.count / maxVal) * 100;
+                    const label = item.text.replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
                     return `
                     <div class="rank-item">
                         <div class="rank-progress-bg" style="width: ${percent}%; opacity: 0.1; background-color: var(--text-primary);"></div>
                         <div class="rank-info">
                             <div class="rank-number">#${index + 1}</div>
-                            <div class="rank-text" title="${item.text}">${item.text}</div>
+                            <div class="rank-text" title="${label}">${label}</div>
                             <div class="rank-count">${item.count}次</div>
                         </div>
                     </div>`;
                 }).join('');
             };
 
-            const allMsgs = messages.filter(m => m.timestamp);
+            const allMsgs = chatMessages.filter(m => m.timestamp);
             const firstMsg = allMsgs.length > 0 ? allMsgs[0] : { timestamp: new Date() };
             const lastMsg = allMsgs.length > 0 ? allMsgs[allMsgs.length - 1] : { timestamp: new Date() };
 
@@ -71,7 +88,7 @@ function renderStatsContent() {
                 <div class="stats-dashboard">
                     <div class="stats-overview-grid">
                         <div class="overview-item overview-large">
-                            <div class="overview-value">${messages.length}</div>
+                            <div class="overview-value">${chatMessages.length}</div>
                             <div class="overview-label">总消息数</div>
                         </div>
                         <div class="overview-row-two">
@@ -804,8 +821,8 @@ function renderFavorites() {
     const list = document.getElementById('favorites-list');
     if (!list) return;
 
-    const favoritedMessages = (typeof messages !== 'undefined' ? messages : [])
-        .filter(m => m.favorited && m.type !== 'system');
+    const scope = window.XavierConversations?.statsThread();
+    const favoritedMessages = (scope?.entries || messages).filter(m => m.favorited && m.type !== 'system');
 
     if (favoritedMessages.length === 0) {
         list.innerHTML = `
@@ -817,11 +834,11 @@ function renderFavorites() {
         return;
     }
 
-    list.innerHTML = favoritedMessages.map(msg => {
+    list.innerHTML = favoritedMessages.map((msg, index) => {
         const isUser = msg.sender === 'user';
         const senderName = isUser
             ? ((typeof settings !== 'undefined' && settings.myName) || '我')
-            : ((typeof settings !== 'undefined' && settings.partnerName) || msg.sender || '对方');
+            : (scope?.name || (typeof settings !== 'undefined' && settings.partnerName) || msg.sender || '对方');
         const ts = msg.timestamp ? new Date(msg.timestamp).toLocaleString('zh-CN', {
             month: '2-digit', day: '2-digit',
             hour: '2-digit', minute: '2-digit'
@@ -833,8 +850,9 @@ function renderFavorites() {
             ? (typeof DOMElements !== 'undefined' ? DOMElements.me.avatar : null)
             : (typeof DOMElements !== 'undefined' ? DOMElements.partner.avatar : null);
         const avatarImg = avatarEl ? avatarEl.querySelector('img') : null;
-        const avatarHtml = avatarImg
-            ? `<img src="${avatarImg.src}" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0;">`
+        const avatarSrc = isUser || !scope ? avatarImg?.src : scope.avatar;
+        const avatarHtml = avatarSrc
+            ? `<img src="${escapeHtmlText(avatarSrc)}" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0;">`
             : `<div style="width:28px;height:28px;border-radius:50%;background:rgba(var(--accent-color-rgb),0.15);display:flex;align-items:center;justify-content:center;flex-shrink:0;"><i class="fas fa-user" style="font-size:11px;color:var(--accent-color);"></i></div>`;
         return `
             <div class="fav-item" style="
@@ -847,11 +865,11 @@ function renderFavorites() {
             ">
                 <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
                     ${avatarHtml}
-                    <span style="font-size:12px;font-weight:600;color:var(--accent-color);">${senderName}</span>
+                    <span style="font-size:12px;font-weight:600;color:var(--accent-color);">${senderName.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>
                     <span style="font-size:11px;color:var(--text-secondary);margin-left:auto;padding-right:24px;">${ts}</span>
                 </div>
                 <div style="font-size:13px;color:var(--text-primary);line-height:1.5;word-break:break-word;">${content}</div>
-                <button class="fav-remove-btn" data-id="${msg.id}" style="
+                <button class="fav-remove-btn" data-index="${index}" style="
                     position:absolute;top:8px;right:10px;
                     background:none;border:none;cursor:pointer;
                     color:var(--text-secondary);font-size:14px;padding:2px 4px;
@@ -863,14 +881,11 @@ function renderFavorites() {
     list.querySelectorAll('.fav-remove-btn').forEach(btn => {
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
-            const id = Number(btn.dataset.id);
-            const msg = (typeof messages !== 'undefined' ? messages : []).find(m => m.id === id);
-            if (msg) {
-                msg.favorited = false;
-                if (typeof throttledSaveData === 'function') throttledSaveData();
-                if (typeof showNotification === 'function') showNotification('已取消收藏', 'success', 1500);
-                renderFavorites();
-            }
+            const message = favoritedMessages[Number(btn.dataset.index)];
+            if (scope) scope.removeFavorite(message);
+            else { message.favorited = false; throttledSaveData(); }
+            if (typeof showNotification === 'function') showNotification('已取消收藏', 'success', 1500);
+            renderFavorites();
         });
     });
 }
@@ -898,7 +913,7 @@ window._runMsgSearch = function() {
         const ts = m.timestamp ? new Date(m.timestamp) : null;
         if (from && ts && ts < from) return false;
         if (to && ts && ts > to) return false;
-        if (q && m.text && m.text.toLowerCase().includes(q)) return true;
+        if (q && (isStickerMessage(m) ? '表情包' : m.text || '').toLowerCase().includes(q)) return true;
         if (q && !m.text && m.image) return false; 
         return !q; 
     });
@@ -934,8 +949,8 @@ window._runMsgSearch = function() {
         const ts = msg.timestamp ? new Date(msg.timestamp).toLocaleString('zh-CN', {
             month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
         }) : '';
-        const content = msg.text
-            ? highlight(msg.text, q)
+        const content = isStickerMessage(msg) ? highlight('表情包', q)
+            : msg.text ? highlight(msg.text, q)
             : (msg.image ? `<img src="${msg.image}" style="max-height:60px;border-radius:6px;display:block;margin-top:4px;" loading="lazy">` : '');
         return `<div style="display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border-radius:12px;background:var(--primary-bg);border:1px solid var(--border-color);margin-bottom:8px;cursor:pointer;"
             onclick="if(typeof showNotification==='function')showNotification('已定位消息', 'info', 1500); if(typeof scrollToQuotedMessage==='function'){var el=document.createElement('div');el.dataset.replyId='${msg.id}';scrollToQuotedMessage(el);}">
@@ -1214,7 +1229,7 @@ function initComboMenu() {
     const picker = document.getElementById('user-sticker-picker');
     const contentArea = document.getElementById('combo-content-area');
     
-    if (!comboBtn || !picker) return;
+    if (!comboBtn || !picker || !contentArea) return;
     
     if (comboBtn.dataset.initialized) return;
     
@@ -1253,6 +1268,9 @@ function initComboMenu() {
     }
 
     function switchTab(tabId) {
+        if (document.body.dataset.xvThread === 'group') tabId = 'my-sticker';
+        contentArea.removeAttribute('style');
+        contentArea.scrollTop = 0;
         tabs.forEach(b => b.classList.remove('active'));
         const activeBtn = Array.from(tabs).find(b => b.dataset.tab === tabId);
         if (activeBtn) activeBtn.classList.add('active');
@@ -1285,6 +1303,17 @@ function initComboMenu() {
         return item;
     }
 
+    function sendSticker(src) {
+        picker.classList.remove('active');
+        const message = { sender: 'user', text: '', image: src, status: 'sent', type: 'normal' };
+        if (window.XavierConversations?.sendFromComposer(message)) return;
+        const sent = addMessage({ id: Date.now(), timestamp: new Date(), ...message });
+        playSound('send');
+        if (sent.chatBlockTipId) return;
+        const delayRange = settings.replyDelayMax - settings.replyDelayMin;
+        setTimeout(simulateReply, settings.replyDelayMin + Math.random() * delayRange);
+    }
+
     function renderMyStickerLibrary() {
         contentArea.innerHTML = '';
         if (!myStickerLibrary || myStickerLibrary.length === 0) {
@@ -1299,18 +1328,16 @@ function initComboMenu() {
         }
         const grid = document.createElement('div');
         grid.className = 'sticker-grid-view';
-        myStickerLibrary.forEach((src, idx) => {
-            const item = makeDeletableStickerItem(src, () => {
-                addMessage({ id: Date.now(), sender: 'user', text: '', timestamp: new Date(), image: src, status: 'sent', type: 'normal' });
-                playSound('send');
-                picker.classList.remove('active');
-                const delayRange = settings.replyDelayMax - settings.replyDelayMin;
-                setTimeout(simulateReply, settings.replyDelayMin + Math.random() * delayRange);
-            }, () => {
-                myStickerLibrary.splice(idx, 1);
-                localforage.setItem(getStorageKey('myStickerLibrary'), myStickerLibrary);
-                showNotification('✓ 已删除', 'success');
-                renderMyStickerLibrary();
+        myStickerLibrary.forEach(src => {
+            const item = makeDeletableStickerItem(src, () => sendSticker(src), async () => {
+                try {
+                    await window.StickerAssets.removeMine(src);
+                    showNotification('✓ 已删除', 'success');
+                    renderMyStickerLibrary();
+                } catch (error) {
+                    console.error('删除我的表情包失败:', error);
+                    showNotification('删除失败，请重试', 'error');
+                }
             });
             grid.appendChild(item);
         });
@@ -1319,26 +1346,21 @@ function initComboMenu() {
 
     function renderPartnerStickerLibrary() {
         contentArea.innerHTML = '';
-        if (!stickerLibrary || stickerLibrary.length === 0) {
+        const availableStickers = window.StickerAssets?.available() || [];
+        if (!availableStickers.length) {
             contentArea.innerHTML = `
                 <div class="empty-sticker-tip">
                     <i class="far fa-images"></i>
-                    对方表情库还是空的哦<br>
-                    请去"高级功能"->"自定义回复"->"表情库"中添加图片~
+                    当前角色暂无可用表情<br>
+                    可以到「自定义回复 → 表情库」分配表情。
                 </div>
             `;
             return;
         }
         const grid = document.createElement('div');
         grid.className = 'sticker-grid-view';
-        stickerLibrary.forEach(src => {
-            const item = makeStickerItem(src, () => {
-                addMessage({ id: Date.now(), sender: 'user', text: '', timestamp: new Date(), image: src, status: 'sent', type: 'normal' });
-                playSound('send');
-                picker.classList.remove('active');
-                const delayRange = settings.replyDelayMax - settings.replyDelayMin;
-                setTimeout(simulateReply, settings.replyDelayMin + Math.random() * delayRange);
-            });
+        availableStickers.forEach(src => {
+            const item = makeStickerItem(src, () => sendSticker(src));
             grid.appendChild(item);
         });
         contentArea.appendChild(grid);
@@ -1383,15 +1405,8 @@ function initComboMenu() {
             item.innerText = text;
             item.onclick = (e) => {
                 e.stopPropagation();
-                addMessage({
-                    id: Date.now(),
-                    text: _formatPokeText(`${settings.myName} ${text}`), 
-                    timestamp: new Date(),
-                    type: 'system' 
-                });
+                sendPokeAction(`${settings.myName} ${text}`, 1500);
                 picker.classList.remove('active');
-                
-                setTimeout(simulateReply, 1500);
             };
             wrapper.appendChild(item);
         });
@@ -1614,16 +1629,19 @@ function initComboMenu() {
         var container = document.getElementById('wordcloud-container');
         if (!container) return;
 
-        if (typeof messages === 'undefined' || !messages || !messages.length) {
+        const scope = window.XavierConversations?.statsThread();
+        const entries = scope?.entries || messages;
+        if (!entries.length) {
             container.innerHTML = '<div class="wc-empty"><i class="fas fa-ghost"></i><p>还没有聊天记录</p><span>多聊几句，词云就会出现～</span></div>';
             return;
         }
 
-        var pName = (typeof settings !== 'undefined' && settings.partnerName) ? settings.partnerName : '对方';
+        var pName = scope?.name || settings.partnerName || '对方';
         var mName = (typeof settings !== 'undefined' && settings.myName)      ? settings.myName      : '我';
 
-        var partnerMsgs = messages.filter(function(m) { return m.sender !== 'user' && m.text && m.type !== 'system' && m.type !== 'call-event'; });
-        var myMsgs      = messages.filter(function(m) { return m.sender === 'user' && m.text && m.type !== 'system' && m.type !== 'call-event'; });
+        var chatTexts = entries.filter(m => countsAsChatMessage(m) && typeof m.text === 'string' && m.text.trim());
+        var partnerMsgs = chatTexts.filter(function(m) { return m.sender !== 'user'; });
+        var myMsgs = chatTexts.filter(function(m) { return m.sender === 'user'; });
 
         var pFreq = {}, mFreq = {};
         partnerMsgs.forEach(function(m) { pFreq = mergeFreq(pFreq, tokenize(m.text)); });
@@ -1710,19 +1728,19 @@ function initComboMenu() {
                 +   '<div class="wc-rank-list"></div>'
                 + '</div>';
 
-            container.querySelector('.wc-tabs-track').addEventListener('click', function(e) {
-                var b = e.target.closest('.wc-view-btn');
-                if (b) renderView(b.dataset.view);
-            });
-            container.querySelector('.wc-regen-btn').addEventListener('click', function() {
-                var canvas = container.querySelector('#wc-canvas');
-                var d = data(container._currentView);
-                var shuffled = d.words.slice().sort(function(a, b) {
-                    return a.count !== b.count ? b.count - a.count : Math.random() - 0.5;
-                });
-                drawWordCloud(canvas, shuffled);
-            });
         }
+        container.querySelector('.wc-tabs-track').onclick = function(e) {
+            var b = e.target.closest('.wc-view-btn');
+            if (b) renderView(b.dataset.view);
+        };
+        container.querySelector('.wc-regen-btn').onclick = function() {
+            var canvas = container.querySelector('#wc-canvas');
+            var d = data(container._currentView);
+            var shuffled = d.words.slice().sort(function(a, b) {
+                return a.count !== b.count ? b.count - a.count : Math.random() - 0.5;
+            });
+            drawWordCloud(canvas, shuffled);
+        };
 
         renderView(cur);
     };

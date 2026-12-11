@@ -1,4 +1,7 @@
 function applyAvatarShapeToDOM(type, shape) {
+            if (type === 'partner') {
+                document.documentElement.classList.toggle('xv-list-square-avatars', shape === 'square');
+            }
             const SHAPES = ['circle','square'];
             const avatarContainer = type === 'my' ? DOMElements.me.avatarContainer : DOMElements.partner.avatarContainer;
             if (!avatarContainer) return;
@@ -17,83 +20,7 @@ function applyAvatarShapeToDOM(type, shape) {
             });
         }
         function setupAppearancePanelFrameSettings() {
-            const setupFor = (type) => {
-                const suffix = '-2';
-                const preview = document.getElementById(`${type}-frame-preview${suffix}`);
-                const uploadBtn = document.getElementById(`${type}-frame-upload-btn${suffix}`);
-                const removeBtn = document.getElementById(`${type}-frame-remove-btn${suffix}`);
-                const fileInput = document.getElementById(`${type}-frame-file-input${suffix}`);
-                const sizeSlider = document.getElementById(`${type}-frame-size${suffix}`);
-                const sizeValue = document.getElementById(`${type}-frame-size-value${suffix}`);
-                const xSlider = document.getElementById(`${type}-frame-offset-x${suffix}`);
-                const xValue = document.getElementById(`${type}-frame-offset-x-value${suffix}`);
-                const ySlider = document.getElementById(`${type}-frame-offset-y${suffix}`);
-                const yValue = document.getElementById(`${type}-frame-offset-y-value${suffix}`);
-                if (!preview || !uploadBtn) return;
-
-                const settingsKey = type === 'my' ? 'myAvatarFrame' : 'partnerAvatarFrame';
-                const avatarContainer = type === 'my' ? DOMElements.me.avatarContainer : DOMElements.partner.avatarContainer;
-                const avatarElement = type === 'my' ? DOMElements.me.avatar : DOMElements.partner.avatar;
-
-                const updatePreview2 = () => {
-                    let avatarContent = avatarElement.innerHTML;
-                    const tempDiv = document.createElement('div');
-                    tempDiv.innerHTML = avatarContent;
-                    const img = tempDiv.querySelector('img');
-                    if (img) avatarContent = `<img src="${img.src}" alt="preview">`;
-                    const frameSettings = settings[settingsKey];
-                    let frameHtml = '';
-                    if (frameSettings && frameSettings.src) {
-                        const size = frameSettings.size || 100;
-                        const ox = frameSettings.offsetX || 0;
-                        const oy = frameSettings.offsetY || 0;
-                        frameHtml = `<img src="${frameSettings.src}" class="preview-frame" style="width:${size}%;height:${size}%;transform:translate(calc(-50% + ${ox}px),calc(-50% + ${oy}px));">`;
-                    }
-                    preview.innerHTML = `<div class="preview-bg-layer">${avatarContent}</div>${frameHtml}`;
-                };
-
-                const updateControls2 = () => {
-                    const frame = settings[settingsKey];
-                    if (sizeSlider) { sizeSlider.value = frame?.size || 100; sizeValue.textContent = `${sizeSlider.value}%`; }
-                    if (xSlider) { xSlider.value = frame?.offsetX || 0; xValue.textContent = `${xSlider.value}px`; }
-                    if (ySlider) { ySlider.value = frame?.offsetY || 0; yValue.textContent = `${ySlider.value}px`; }
-                    updatePreview2();
-                };
-
-                uploadBtn.addEventListener('click', () => fileInput && fileInput.click());
-                if (fileInput) fileInput.addEventListener('change', (e) => {
-                    const file = e.target.files[0]; if (!file) return;
-                    if (file.size > 1024 * 1024) { showNotification('图片大小不能超过1MB', 'error'); return; }
-                    const reader = new FileReader();
-                    reader.onload = (ev) => {
-                        if (!settings[settingsKey]) settings[settingsKey] = { size: 100, offsetX: 0, offsetY: 0 };
-                        settings[settingsKey].src = ev.target.result;
-                        applyAvatarFrame(avatarContainer, settings[settingsKey]);
-                        updateControls2(); throttledSaveData();
-                    };
-                    reader.readAsDataURL(file);
-                });
-                if (removeBtn) removeBtn.addEventListener('click', () => {
-                    settings[settingsKey] = null;
-                    applyAvatarFrame(avatarContainer, null);
-                    updateControls2(); throttledSaveData();
-                });
-                [sizeSlider, xSlider, ySlider].forEach(s => {
-                    if (!s) return;
-                    s.addEventListener('input', () => {
-                        if (!settings[settingsKey]) return;
-                        settings[settingsKey].size = parseInt(sizeSlider.value);
-                        settings[settingsKey].offsetX = parseInt(xSlider.value);
-                        settings[settingsKey].offsetY = parseInt(ySlider.value);
-                        applyAvatarFrame(avatarContainer, settings[settingsKey]);
-                        updateControls2(); renderMessages(true);
-                    });
-                    s.addEventListener('change', throttledSaveData);
-                });
-                updateControls2();
-            };
-            setupFor('my');
-            setupFor('partner');
+            setupAvatarFrameSettings();
         }
         const themeColorMappings = {
             '--primary-bg':        '主背景（聊天底色）',
@@ -509,7 +436,8 @@ function populateThemeSelector() {
         const THEME_COLOR_NAMES = {
             'gold': '金色', 'blue': '蓝色', 'purple': '紫色', 'green': '绿色',
             'pink': '粉色', 'black-white': '黑白', 'pastel': '柔蓝', 
-            'sunset': '夕阳', 'forest': '森林', 'ocean': '深蓝'
+            'sunset': '夕阳', 'forest': '森林', 'ocean': '深蓝', 'mist-teal': '雾青',
+            burgundy: '酒红'
         };
         const BUBBLE_STYLE_NAMES_SCM = { standard: '标准', rounded: '圆角', 'rounded-large': '大圆角', square: '方形' };
 
@@ -603,13 +531,8 @@ function populateThemeSelector() {
                 }
             }
             
-            if (scheme.customFontUrl) {
-                try { applyCustomFont(scheme.customFontUrl); } catch(e) {}
-            } else {
-                document.documentElement.style.setProperty('--message-font-family', scheme.messageFontFamily || "'Noto Serif SC', serif");
-                document.documentElement.style.setProperty('--font-family', scheme.messageFontFamily || "'Noto Serif SC', serif");
-            }
-            
+            applyCustomFont(settings.customFontUrl, settings.messageFontFamily || DEFAULT_MESSAGE_FONT_FAMILY);
+
             if (scheme.customBubbleCss) {
                 try { applyCustomBubbleCss(scheme.customBubbleCss); } catch(e) {}
             }
@@ -636,6 +559,8 @@ function populateThemeSelector() {
                 sunset: ['#FF9A8B', '#fff0ee', '#333333'],
                 forest: ['#7BA05B', '#eef5e8', '#333333'],
                 ocean: ['#4A90E2', '#e8f1fc', '#333333'],
+                'mist-teal': ['#7DB2B8', '#edf6f7', '#333333'],
+                burgundy: ['#890A21', '#f8eef0', '#333333'],
             };
             const theme = scheme.colorTheme;
             if (theme && theme.startsWith('custom-')) {

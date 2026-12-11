@@ -1,0 +1,764 @@
+/* ═══════════════════════════════════════════════════════════════
+   voice-library.js — 语音库（完整版）
+   - 音频 Blob 存 LocalForage，元数据存 settings.voiceLibrary
+   - 支持 MP3 上传 / 录音 / 转文字 / 删除 / ZIP 导出导入
+   - 聊天语音条：单击播放/停止，双击弹功能气泡
+   - 聊天气泡"文"：显示/收起下方文字
+   - 语音库"文"：打开编辑窗
+   ═══════════════════════════════════════════════════════════════ */
+(function () {
+    'use strict';
+    if (window.__voiceLibraryLoaded) return;
+    window.__voiceLibraryLoaded = true;
+
+    const VOICE_PREFIX = 'voice_blob_';
+    const MAX_SIZE = 5 * 1024 * 1024;
+    const MAX_DURATION = 60;
+
+    // ─── 样式注入 ───
+    (function injectStyles() {
+        if (document.getElementById('voice-lib-styles')) return;
+        const s = document.createElement('style');
+        s.id = 'voice-lib-styles';
+        s.textContent = `
+            @keyframes voicePulse {
+                0%,100% { opacity:1; transform:scale(1); }
+                50% { opacity:0.4; transform:scale(1.15); }
+            }
+            .rl-card.voice-playing {
+                border-color: var(--accent-color) !important;
+                background: rgba(var(--accent-color-rgb,180,140,100),0.1) !important;
+            }
+            .rl-card.voice-playing [data-action="play"] {
+                color: var(--accent-color) !important;
+                animation: voicePulse 1s ease-in-out infinite;
+            }
+            .voice-play-status {
+                margin-top: 4px;
+                font-size: 12px;
+                color: var(--text-secondary);
+            }
+            .voice-play-status:empty { display: none; }
+            .voice-bubble.voice-playing .voice-wave {
+                animation: voicePulse 1s ease-in-out infinite;
+            }
+            .voice-bubble {
+                display: block;
+                box-sizing: border-box;
+                inline-size: var(--voice-length);
+                max-inline-size: 100%;
+                color: inherit;
+                font: inherit;
+                position: relative;
+                padding-inline-start: 1.4em;
+                cursor: pointer;
+                touch-action: manipulation;
+                user-select: none;
+                white-space: nowrap;
+            }
+            .voice-bubble:focus-visible {
+                outline: 1px solid currentColor;
+                outline-offset: 3px;
+                border-radius: 2px;
+            }
+            .voice-wave {
+                position: absolute;
+                inset-inline-start: 0;
+                top: 50%;
+                translate: 0 -50%;
+                font-size: 1em;
+                rotate: 90deg;
+                opacity: .8;
+            }
+            .voice-transcript { display: none; }
+            .voice-transcript.show {
+                display: block;
+                margin-block-start: .4em;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+            }
+            @media (prefers-reduced-motion: reduce) {
+                .voice-bubble.voice-playing .voice-wave { animation: none; opacity: .55; }
+            }
+        `;
+        document.head.appendChild(s);
+    })();
+
+    // ─── 元数据 ───
+    function ensureVoiceLibrary() {
+        if (typeof settings === 'undefined' || !settings) return null;
+        if (!Array.isArray(settings.voiceLibrary)) settings.voiceLibrary = [];
+        // 顺手建索引（供 buildVoiceBubbleHTML 快查）
+        if (!window.__voiceMetaMap || window.__voiceMetaMap._stale !== settings.voiceLibrary.length) {
+            const m = {};
+            settings.voiceLibrary.forEach(v => { if (v && v.id) m[v.id] = v; });
+            m._stale = settings.voiceLibrary.length;
+            window.__voiceMetaMap = m;
+        }
+        return settings.voiceLibrary;
+    }
+
+    // ─── Blob 存取 ───
+    async function getVoiceBlob(id) {
+        try { return await localforage.getItem(VOICE_PREFIX + id); }
+        catch (e) { console.warn('读取语音失败', id, e); return null; }
+    }
+    async function saveVoiceBlob(id, blob) { return await localforage.setItem(VOICE_PREFIX + id, blob); }
+    async function deleteVoiceBlob(id) { try { await localforage.removeItem(VOICE_PREFIX + id); } catch (e) {} }
+
+    // ─── 播放（单例 + 再点停止） ───
+    let _curAudio = null;
+    let _curUrl = null;
+    let _curVoiceId = null;
+    let _curEl = null;
+    let _playRequest = 0;
+
+    function _stopCurrent() {
+        if (_curAudio) { try { _curAudio.pause(); } catch (e) {} _curAudio = null; }
+        if (_curUrl) { try { URL.revokeObjectURL(_curUrl); } catch (e) {} _curUrl = null; }
+        if (_curEl) { try { _curEl.classList.remove('voice-playing'); } catch (e) {} _curEl = null; }
+        _curVoiceId = null;
+    }
+
+    async function playVoice(id, el) {
+        const request = ++_playRequest;
+        const status = el?.querySelector('.voice-play-status');
+        if (status) status.textContent = '';
+        const report = message => {
+            if (status?.isConnected) status.textContent = message;
+            else if (typeof showNotification === 'function') showNotification(message, 'error');
+        };
+        if (_curAudio && _curVoiceId === id) {
+            _stopCurrent();
+            return;
+        }
+        _stopCurrent();
+        const blob = await getVoiceBlob(id);
+        if (request !== _playRequest) return;
+        if (blob == null) {
+            report('找不到这条语音的音频文件。');
+            return;
+        }
+        if (!(blob instanceof Blob) || !blob.size) {
+            report('这条语音的音频文件无效，无法试听。');
+            return;
+        }
+        const playbackFailed = error => {
+            if (request !== _playRequest) return;
+            ++_playRequest;
+            _stopCurrent();
+            if (error?.name === 'NotAllowedError') report('浏览器未允许播放，请再点一次试听。');
+            else report('语音播放失败，音频可能已损坏或格式不受支持。');
+        };
+        try {
+            _curUrl = URL.createObjectURL(blob);
+            const audio = new Audio(_curUrl);
+            _curAudio = audio; _curVoiceId = id; _curEl = el;
+            if (el) el.classList.add('voice-playing');
+            audio.onended = () => { if (_curAudio === audio) _stopCurrent(); };
+            audio.onerror = playbackFailed;
+            await audio.play();
+        } catch (error) {
+            playbackFailed(error);
+        }
+    }
+
+    // ─── 时长读取 ───
+    function readDuration(fileOrBlob) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(fileOrBlob);
+            const audio = new Audio();
+            audio.preload = 'metadata';
+            const cleanup = () => { try { URL.revokeObjectURL(url); } catch (e) {} };
+            audio.onloadedmetadata = () => {
+                const d = Math.round(audio.duration);
+                cleanup();
+                if (!isFinite(d) || d <= 0) reject(new Error('无法读取时长'));
+                else resolve(d);
+            };
+            audio.onerror = () => { cleanup(); reject(new Error('无法解析音频')); };
+            audio.src = url;
+        });
+    }
+
+    // ─── 从文件添加 ───
+    async function addVoiceFromFile(file, opts) {
+        opts = opts || {};
+        if (!file) return null;
+        if (file.size > MAX_SIZE) {
+            if (typeof showNotification === 'function') showNotification(`单条语音不能超过 ${(MAX_SIZE/1024/1024).toFixed(1)}MB`, 'error');
+            return null;
+        }
+        let duration;
+        try { duration = await readDuration(file); }
+        catch (e) { if (typeof showNotification === 'function') showNotification('解析失败：' + e.message, 'error'); return null; }
+        if (duration > MAX_DURATION) {
+            if (typeof showNotification === 'function') showNotification(`语音时长 ${duration}s 超过 ${MAX_DURATION} 秒限制`, 'error');
+            return null;
+        }
+        const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+        await saveVoiceBlob(id, file);
+        const lib = ensureVoiceLibrary(); if (!lib) return null;
+        const meta = {
+            id,
+            name: opts.name || (file.name ? file.name.replace(/\.[^.]+$/, '') : '未命名'),
+            duration, size: file.size, createdAt: Date.now(),
+            text: ''
+        };
+        lib.push(meta);
+        if (typeof throttledSaveData === 'function') throttledSaveData();
+        return meta;
+    }
+
+    // ─── 录音 ───
+    let _rec = null, _recChunks = [], _recStream = null, _recTimer = null, _recTick = null, _recStart = 0;
+
+    async function startRecording(onTick, onStop) {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            if (typeof showNotification === 'function') showNotification('当前浏览器不支持录音', 'error');
+            return false;
+        }
+        try {
+            _recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            _recChunks = [];
+            let mime = '';
+            if (typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function') {
+                for (const c of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/aac']) {
+                    if (MediaRecorder.isTypeSupported(c)) { mime = c; break; }
+                }
+            }
+            _rec = mime ? new MediaRecorder(_recStream, { mimeType: mime, audioBitsPerSecond: 24000 }) : new MediaRecorder(_recStream);
+            _rec.ondataavailable = e => { if (e.data && e.data.size) _recChunks.push(e.data); };
+            _rec.onstop = () => {
+                clearTimeout(_recTimer); clearInterval(_recTick);
+                if (_recStream) { _recStream.getTracks().forEach(t => t.stop()); _recStream = null; }
+                const duration = Math.round((Date.now() - _recStart) / 1000);
+                if (!_recChunks.length) { onStop && onStop(null); return; }
+                const blob = new Blob(_recChunks, { type: _rec.mimeType || 'audio/webm' });
+                _recChunks = [];
+                onStop && onStop({ blob, duration });
+            };
+            _recStart = Date.now();
+            _rec.start();
+            _recTimer = setTimeout(() => stopRecording(), MAX_DURATION * 1000);
+            _recTick = setInterval(() => { if (onTick) onTick(Math.floor((Date.now() - _recStart) / 1000)); }, 200);
+            return true;
+        } catch (e) {
+            if (typeof showNotification === 'function') showNotification('无法访问麦克风：' + e.message, 'error');
+            return false;
+        }
+    }
+    function stopRecording() { if (_rec && _rec.state === 'recording') { try { _rec.stop(); } catch (e) {} } }
+
+    async function saveRecordedBlob(blob, duration) {
+        if (!blob) return null;
+        if (blob.size > MAX_SIZE) {
+            if (typeof showNotification === 'function') showNotification('录音过大，请缩短时长', 'error');
+            return null;
+        }
+        const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+        await saveVoiceBlob(id, blob);
+        const lib = ensureVoiceLibrary(); if (!lib) return null;
+        const meta = {
+            id,
+            name: '录音 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+            duration: duration || 0, size: blob.size, createdAt: Date.now(),
+            text: ''
+        };
+        lib.push(meta);
+        if (typeof throttledSaveData === 'function') throttledSaveData();
+        return meta;
+    }
+
+    // ─── 删除 ───
+    async function deleteVoices(ids) {
+        if (!ids || !ids.length) return 0;
+        const lib = ensureVoiceLibrary(); if (!lib) return 0;
+        const set = new Set(ids);
+        for (const id of ids) await deleteVoiceBlob(id);
+        settings.voiceLibrary = lib.filter(v => !set.has(v.id));
+        if (typeof throttledSaveData === 'function') throttledSaveData();
+        return ids.length;
+    }
+
+    // ─── ZIP 导出 ───
+    function guessExt(blob, name) {
+        const t = (blob.type || '').toLowerCase();
+        if (t.includes('webm')) return 'webm';
+        if (t.includes('mp4') || t.includes('m4a') || t.includes('aac')) return 'm4a';
+        if (t.includes('mpeg') || t.includes('mp3')) return 'mp3';
+        if (t.includes('wav')) return 'wav';
+        if (t.includes('ogg')) return 'ogg';
+        if (name && /\.([a-z0-9]+)$/i.test(name)) return name.split('.').pop().toLowerCase();
+        return 'webm';
+    }
+    async function writeVoiceArchive(zip, ids) {
+        const library = ensureVoiceLibrary() || [];
+        const list = ids && ids.length ? library.filter(meta => ids.includes(meta.id)) : library.slice();
+        const voices = [];
+        for (const meta of list) {
+            const blob = await getVoiceBlob(meta.id);
+            if (!blob) throw Error('有语音素材无法读取');
+            const file = 'voices/' + meta.id + '.' + guessExt(blob, meta.name);
+            zip.file(file, blob, { binary: true });
+            voices.push({...meta,file,mime:blob.type});
+        }
+        zip.file('manifest.json', JSON.stringify({
+            type:'xavier-voice-library-v1',version:1,exportedAt:new Date().toISOString(),count:voices.length,voices
+        }));
+        return voices;
+    }
+
+    async function exportVoiceLibrary(ids) {
+        try {
+            const zip=new JSZip();
+            const voices=await writeVoiceArchive(zip,ids);
+            if(!voices.length){showNotification('没有可导出的语音','warning');return;}
+            const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE'});
+            downloadFileFallback(blob,'voice-library-'+new Date().toISOString().slice(0,10)+'.zip');
+            showNotification('已打包 '+voices.length+' 条语音','success');
+        }catch(error){
+            console.error(error);
+            showNotification('语音导出失败','error');
+        }
+    }
+
+    async function restoreVoiceArchive(zip, overwrite = false) {
+        const file=zip.file('manifest.json');
+        if(!file)throw Error('缺少语音清单');
+        const manifest=JSON.parse(await file.async('string'));
+        if(!Array.isArray(manifest.voices))throw Error('语音清单格式不正确');
+        const current=ensureVoiceLibrary()||[];
+        const library=overwrite?[]:current.slice();
+        const existing=new Set(library.map(v=>v.id));
+        let restored = 0;
+        const types={mp3:'audio/mpeg',m4a:'audio/mp4',wav:'audio/wav',ogg:'audio/ogg',webm:'audio/webm'};
+        for(const entry of manifest.voices){
+            if(typeof entry.id!=='string'||!entry.id||typeof entry.file!=='string')throw Error('语音清单格式不正确');
+            const alreadyListed = existing.has(entry.id);
+            if (alreadyListed) {
+                const stored = await getVoiceBlob(entry.id);
+                if (stored instanceof Blob && stored.size) continue;
+            }
+            const audio=zip.file(entry.file);
+            if(!audio)throw Error('缺少语音文件');
+            const ext=entry.file.split('.').pop().toLowerCase();
+            const mime=typeof entry.mime==='string'&&entry.mime.startsWith('audio/')?entry.mime:(types[ext]||'audio/webm');
+            const blob=new Blob([await audio.async('blob')],{type:mime});
+            if (!blob.size) throw Error('语音文件为空');
+            await saveVoiceBlob(entry.id,blob);
+            if (!alreadyListed) {
+                library.push({id:entry.id,name:entry.name||'未命名',duration:entry.duration||0,size:blob.size,createdAt:entry.createdAt||Date.now(),text:entry.text||''});
+            }
+            existing.add(entry.id);
+            restored++;
+        }
+        settings.voiceLibrary=library;
+        window.__voiceMetaMap=null;
+        if(typeof throttledSaveData==='function')throttledSaveData();
+        return restored;
+    }
+
+    async function importVoiceLibrary(file) {
+        if(!file)return 0;
+        try {
+            const count=await restoreVoiceArchive(await JSZip.loadAsync(file));
+            showNotification('已导入 '+count+' 条语音','success');
+            return count;
+        }catch(error){
+            console.error(error);
+            showNotification('语音导入失败，请检查备份文件','error');
+            return 0;
+        }
+    }
+
+
+    // ─── 工具 ───
+    function _fmtSize(bytes) {
+        if (!bytes || bytes < 1024) return (bytes || 0) + 'B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + 'KB';
+        return (bytes / 1024 / 1024).toFixed(2) + 'MB';
+    }
+    function _escape(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+            '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+        }[c]));
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // 转文字编辑弹窗（语音库用）
+    // ══════════════════════════════════════════════════════════════
+    function voiceNameFromTranscript(text) {
+        const title = text.replace(/\s+/gu, ' ');
+        const characters = typeof Intl.Segmenter === 'function'
+            ? Array.from(new Intl.Segmenter().segment(title), entry => entry.segment)
+            : Array.from(title);
+        return characters.length > 14 ? characters.slice(0, 13).join('') + '...' : title;
+    }
+
+    function _showVoiceTextEditor(voiceId) {
+        const lib = ensureVoiceLibrary();
+        if (!lib) return;
+        const meta = lib.find(v => v.id === voiceId);
+        if (!meta) { if (typeof showNotification === 'function') showNotification('语音不存在', 'error'); return; }
+
+        const overlay = document.createElement('div');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.55);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;';
+        overlay.innerHTML = `
+            <div style="background:var(--secondary-bg);border-radius:22px;padding:22px;width:92%;max-width:400px;box-shadow:0 24px 80px rgba(0,0,0,.45);">
+                <div style="font-size:16px;font-weight:700;color:var(--text-primary);margin-bottom:4px;">转文字</div>
+                <div style="font-size:11px;color:var(--text-secondary);margin-bottom:14px;">为「${_escape(meta.name)}」写一段文字，聊天里点"文"才显示</div>
+                <textarea id="_vte_input" maxlength="500" placeholder="在这里输入这段语音的内容…" style="
+                    width:100%;box-sizing:border-box;min-height:120px;padding:12px 14px;
+                    border:1.5px solid var(--border-color);border-radius:13px;
+                    background:var(--primary-bg);color:var(--text-primary);
+                    font-size:14px;font-family:var(--font-family);outline:none;resize:vertical;
+                    line-height:1.6;transition:border 0.18s;
+                ">${_escape(meta.text || '')}</textarea>
+                <div style="display:flex;gap:10px;margin-top:14px;">
+                    <button id="_vte_cancel" style="flex:1;padding:12px;border:1.5px solid var(--border-color);border-radius:13px;background:none;color:var(--text-secondary);font-size:13px;cursor:pointer;font-family:var(--font-family);">取消</button>
+                    <button id="_vte_save" style="flex:2;padding:12px;border:none;border-radius:13px;background:var(--accent-color);color:#fff;font-size:14px;font-weight:700;cursor:pointer;font-family:var(--font-family);">保存</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        const input = overlay.querySelector('#_vte_input');
+        const close = () => overlay.remove();
+
+        overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+        overlay.querySelector('#_vte_cancel').onclick = close;
+        overlay.querySelector('#_vte_save').onclick = () => {
+            meta.text = input.value.trim();
+            if (meta.text) meta.name = voiceNameFromTranscript(meta.text);
+            if (typeof throttledSaveData === 'function') throttledSaveData();
+            close();
+            if (typeof renderReplyLibrary === 'function') renderReplyLibrary();
+            if (typeof renderMessages === 'function') renderMessages(true);
+            if (typeof showNotification === 'function') showNotification('✓ 已保存文字', 'success');
+        };
+
+        setTimeout(() => input.focus(), 100);
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // 聊天气泡"文"：显示/收起下方文字
+    // ══════════════════════════════════════════════════════════════
+    function toggleTranscript(btn) {
+        const wrapper = btn.closest('.message-wrapper');
+        if (!wrapper) return;
+        const bubble = wrapper.querySelector('.voice-bubble');
+        if (!bubble) return;
+        const voiceId = bubble.dataset.voiceId;
+        const lib = ensureVoiceLibrary();
+        const meta = lib ? lib.find(v => v.id === voiceId) : null;
+
+        if (!meta) {
+            if (typeof showNotification === 'function') showNotification('语音不存在', 'error');
+            return;
+        }
+        // 没文字 → 让用户先写
+        if (!meta.text) {
+            _showVoiceTextEditor(voiceId);
+            return;
+        }
+
+        let t = wrapper.querySelector('.voice-transcript');
+        if (!t) {
+            // DOM 里还没有这个节点，临时创建一个
+            const wrap = wrapper.querySelector('.voice-bubble-wrap');
+            if (!wrap) return;
+            t = document.createElement('div');
+            t.className = 'voice-transcript';
+            t.textContent = meta.text;
+            wrap.appendChild(t);
+        }
+        const isHidden = !t.classList.contains('show');
+        t.classList.toggle('show', isHidden);
+        // 让按钮有"按下"感
+        btn.classList.toggle('active', isHidden);
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // 语音库卡片
+    // ══════════════════════════════════════════════════════════════
+    function _createVoiceCard(meta, index) {
+        const card = document.createElement('div');
+        card.className = 'rl-card';
+        const batchActive = (typeof _batchModeActive !== 'undefined') && _batchModeActive;
+        const selectedSet = (typeof _batchSelectedIndices !== 'undefined') ? _batchSelectedIndices : null;
+        const isSelected = batchActive && selectedSet && selectedSet.has(index);
+
+        if (batchActive) {
+            card.style.cursor = 'pointer';
+            if (isSelected) card.classList.add('rl-selected');
+            card.innerHTML = `
+                <div class="rl-batch-check" style="border:1.5px solid ${isSelected ? 'var(--accent-color)' : 'var(--border-color)'};background:${isSelected ? 'var(--accent-color)' : 'transparent'};">
+                    ${isSelected ? `<svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 5l2.5 2.5L8 3" stroke="white" stroke-width="1.5" stroke-linecap="round"/></svg>` : ''}
+                </div>
+                <div style="flex:1;min-width:0;">
+                    <div style="font-size:13px;font-weight:600;color:var(--text-primary);">${_escape(meta.name)}</div>
+                    <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${meta.duration}" · ${_fmtSize(meta.size)}</div>
+                </div>
+            `;
+            card.addEventListener('click', () => {
+                if (!selectedSet) return;
+                if (isSelected) selectedSet.delete(index);
+                else selectedSet.add(index);
+                if (typeof renderReplyLibrary === 'function') renderReplyLibrary();
+            });
+            return card;
+        }
+
+        card.innerHTML = `
+            <div style="flex:1;min-width:0;">
+                <div style="font-size:13px;font-weight:600;color:var(--text-primary);">${_escape(meta.name)}</div>
+                <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${meta.duration}" · ${_fmtSize(meta.size)}</div>
+                ${meta.text ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:4px;opacity:0.75;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📝 ${_escape(meta.text)}</div>` : ''}
+                <div class="voice-play-status" role="status"></div>
+            </div>
+            <div class="rl-card-actions">
+                <button class="rl-act-btn" data-action="play" title="试听">
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.2"/><path d="M5.6 5l3.2 2-3.2 2V5z" fill="currentColor"/></svg>
+                </button>
+                <button class="rl-act-btn" data-action="text" title="转文字">
+                    <span style="font-family:'Noto Serif SC',serif;font-size:13px;font-weight:700;line-height:1;">文</span>
+                </button>
+                <button class="rl-act-btn" data-action="rename" title="重命名">
+                    <svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M8.5 2l2.5 2.5L4 11.5H1.5V9L8.5 2z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+                </button>
+                <button class="rl-act-btn danger" data-action="delete" title="删除">
+                    <svg width="13" height="13" viewBox="0 0 13 13" fill="none"><line x1="2" y1="3" x2="11" y2="3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M4.5 3V2.5a.5.5 0 01.5-.5h3a.5.5 0 01.5.5V3"/><path d="M3.5 3.5l.5 7h5l.5-7" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+                </button>
+            </div>
+        `;
+
+        card.querySelector('[data-action="play"]').onclick = e => {
+            e.stopPropagation();
+            playVoice(meta.id, card);
+        };
+        card.querySelector('[data-action="text"]').onclick = e => {
+            e.stopPropagation();
+            _showVoiceTextEditor(meta.id);
+        };
+        card.querySelector('[data-action="rename"]').onclick = e => {
+            e.stopPropagation();
+            const nn = prompt('重命名语音：', meta.name);
+            if (nn === null) return;
+            const t = nn.trim(); if (!t) return;
+            meta.name = t;
+            if (typeof throttledSaveData === 'function') throttledSaveData();
+            if (typeof renderReplyLibrary === 'function') renderReplyLibrary();
+        };
+        card.querySelector('[data-action="delete"]').onclick = async e => {
+            e.stopPropagation();
+            if (!confirm(`删除「${meta.name}」？`)) return;
+            await deleteVoices([meta.id]);
+            if (typeof renderReplyLibrary === 'function') renderReplyLibrary();
+            if (typeof showNotification === 'function') showNotification('已删除', 'success');
+        };
+        // 双击卡片 → 编辑文字
+        card.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            _showVoiceTextEditor(meta.id);
+        });
+        return card;
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // 语音库 Tab 渲染
+    // ══════════════════════════════════════════════════════════════
+    function _renderVoiceTab(list, items) {
+        const all = (typeof settings !== 'undefined' && settings && settings.voiceLibrary) || [];
+        const q = (typeof _searchQuery === 'string' && _searchQuery.trim().toLowerCase()) || '';
+        const filtered = q ? all.filter(v =>
+            (v.name || '').toLowerCase().includes(q) || (v.text || '').toLowerCase().includes(q)
+        ) : all;
+        if (!filtered.length) {
+            list.innerHTML = (typeof renderEmptyState === 'function')
+                ? renderEmptyState(q ? `未找到「${q}」` : '还没有语音，点下方"新增"添加')
+                : '<div style="padding:40px;text-align:center;color:var(--text-secondary);">暂无语音</div>';
+            return;
+        }
+        const frag = document.createDocumentFragment();
+        let totalSize = 0; all.forEach(v => totalSize += (v.size || 0));
+        const info = document.createElement('div');
+        info.style.cssText = 'padding:2px 4px 10px;font-size:11px;color:var(--text-secondary);opacity:0.75;';
+        info.textContent = `共 ${all.length} 条语音 · 合计 ${_fmtSize(totalSize)}`;
+        frag.appendChild(info);
+        filtered.forEach((meta) => { const idx = all.indexOf(meta); frag.appendChild(_createVoiceCard(meta, idx)); });
+        list.appendChild(frag);
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // 新增菜单
+    // ══════════════════════════════════════════════════════════════
+    function openAddMenu() {
+        const overlay = document.createElement('div');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.55);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;';
+        overlay.innerHTML = `
+            <div style="background:var(--secondary-bg);border-radius:22px;padding:24px;width:92%;max-width:340px;box-shadow:0 24px 80px rgba(0,0,0,.45);">
+                <div style="font-size:16px;font-weight:700;color:var(--text-primary);margin-bottom:16px;">添加语音</div>
+                <div id="_vam_upload" style="display:flex;align-items:center;gap:12px;padding:14px;border-radius:14px;background:var(--primary-bg);border:1.5px solid var(--border-color);cursor:pointer;margin-bottom:10px;">
+                    <div style="width:38px;height:38px;border-radius:10px;background:rgba(var(--accent-color-rgb),0.12);display:flex;align-items:center;justify-content:center;color:var(--accent-color);flex-shrink:0;">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2v8M4.5 6L8 9.5 11.5 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.5 12.5h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                    </div>
+                    <div style="flex:1;">
+                        <div style="font-size:13px;font-weight:600;color:var(--text-primary);">上传音频文件</div>
+                        <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">MP3 / M4A / WAV / OGG，≤60秒</div>
+                    </div>
+                </div>
+                <div id="_vam_record" style="display:flex;align-items:center;gap:12px;padding:14px;border-radius:14px;background:var(--primary-bg);border:1.5px solid var(--border-color);cursor:pointer;">
+                    <div style="width:38px;height:38px;border-radius:10px;background:rgba(var(--accent-color-rgb),0.12);display:flex;align-items:center;justify-content:center;color:var(--accent-color);flex-shrink:0;">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="6" y="2" width="4" height="8" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/><line x1="8" y1="12" x2="8" y2="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                    </div>
+                    <div style="flex:1;">
+                        <div style="font-size:13px;font-weight:600;color:var(--text-primary);">录音</div>
+                        <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">最长 60 秒，自动截断</div>
+                    </div>
+                </div>
+                <button id="_vam_cancel" style="width:100%;margin-top:14px;padding:12px;border:1.5px solid var(--border-color);border-radius:13px;background:none;color:var(--text-secondary);font-size:13px;cursor:pointer;font-family:var(--font-family);">取消</button>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        const close = () => overlay.remove();
+        overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+        overlay.querySelector('#_vam_cancel').onclick = close;
+
+        // 上传
+        overlay.querySelector('#_vam_upload').onclick = () => {
+            close();
+            const inp = document.createElement('input');
+            inp.type = 'file'; inp.accept = 'audio/*,.mp3,.m4a,.wav,.ogg,.webm'; inp.multiple = true;
+            inp.onchange = async () => {
+                const files = [...inp.files]; if (!files.length) return;
+                let ok = 0, fail = 0;
+                const addedList = [];
+                for (const f of files) {
+                    const r = await addVoiceFromFile(f);
+                    if (r) { ok++; addedList.push(r); } else fail++;
+                }
+                if (ok && typeof renderReplyLibrary === 'function') renderReplyLibrary();
+                if (typeof showNotification === 'function') {
+                    if (ok) showNotification(`✓ 已添加 ${ok} 条${fail ? `，${fail} 条失败` : ''}`, 'success');
+                    else showNotification('未添加任何语音', 'warning');
+                }
+                // 只导入一条时，自动弹编辑
+                if (addedList.length === 1) {
+                    setTimeout(() => _showVoiceTextEditor(addedList[0].id), 250);
+                }
+            };
+            inp.click();
+        };
+
+        // 录音
+        overlay.querySelector('#_vam_record').onclick = () => {
+            close();
+            _showRecordDialog();
+        };
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // 录音弹窗
+    // ══════════════════════════════════════════════════════════════
+    function _showRecordDialog() {
+        const overlay = document.createElement('div');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.6);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;';
+        overlay.innerHTML = `
+            <div style="background:var(--secondary-bg);border-radius:22px;padding:28px;width:92%;max-width:320px;text-align:center;box-shadow:0 24px 80px rgba(0,0,0,.45);">
+                <div style="font-size:14px;font-weight:600;color:var(--text-primary);margin-bottom:18px;">正在录音…</div>
+                <div id="_vrd_time" style="font-size:32px;font-weight:700;color:var(--accent-color);font-variant-numeric:tabular-nums;margin-bottom:6px;">00:00</div>
+                <div style="font-size:11px;color:var(--text-secondary);margin-bottom:22px;">最长 60 秒</div>
+                <div style="display:flex;gap:10px;">
+                    <button id="_vrd_cancel" style="flex:1;padding:12px;border:1.5px solid var(--border-color);border-radius:13px;background:none;color:var(--text-secondary);font-size:13px;cursor:pointer;font-family:var(--font-family);">取消</button>
+                    <button id="_vrd_stop" style="flex:2;padding:12px;border:none;border-radius:13px;background:var(--accent-color);color:#fff;font-size:14px;font-weight:700;cursor:pointer;font-family:var(--font-family);">完成</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        const timeEl = overlay.querySelector('#_vrd_time');
+        let stopped = false;
+        const finish = () => { if (stopped) return; stopped = true; stopRecording(); };
+        startRecording(
+            (sec) => { timeEl.textContent = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0'); },
+            async (result) => {
+                overlay.remove();
+                if (!result) { if (typeof showNotification === 'function') showNotification('录音失败或已取消', 'warning'); return; }
+                const meta = await saveRecordedBlob(result.blob, result.duration);
+                if (meta) {
+                    if (typeof renderReplyLibrary === 'function') renderReplyLibrary();
+                    if (typeof showNotification === 'function') showNotification(`✓ 已保存录音（${result.duration}秒）`, 'success');
+                    setTimeout(() => _showVoiceTextEditor(meta.id), 250);
+                }
+            }
+        );
+        overlay.querySelector('#_vrd_cancel').onclick = () => { stopped = true; stopRecording(); };
+        overlay.querySelector('#_vrd_stop').onclick = finish;
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // 拦截工具栏按钮（仅语音库 Tab）
+    // ══════════════════════════════════════════════════════════════
+    document.addEventListener('click', (e) => {
+        const onVoice = (typeof currentSubTab !== 'undefined') && currentSubTab === 'voice';
+        if (!onVoice) return;
+        const addBtn = e.target.closest('#add-custom-reply');
+        if (addBtn) { e.stopImmediatePropagation(); e.preventDefault(); openAddMenu(); return; }
+    }, true);
+
+    // ══════════════════════════════════════════════════════════════
+    // 语音气泡 HTML
+    // ══════════════════════════════════════════════════════════════
+    const voiceWidths = [3.5, 4.5, 5.5, 6.5, 8];
+    function buildVoiceBubbleHTML(msg) {
+        const duration = Number(msg.duration);
+        const dur = Number.isFinite(duration) ? Math.max(0, Math.round(duration)) : 0;
+        const tier = Math.min(voiceWidths.length - 1, Math.max(0, Math.ceil(dur / 5) - 1));
+        const width = voiceWidths[tier];
+        let transcriptHTML = '';
+        try {
+            if (typeof settings !== 'undefined' && settings && Array.isArray(settings.voiceLibrary)) {
+                const meta = (window.__voiceMetaMap && window.__voiceMetaMap[msg.voiceId]) || null;
+                if (meta && meta.text) {
+                    transcriptHTML = `<div class="voice-transcript">${_escape(meta.text)}</div>`;
+                }
+            }
+        } catch (e) {}
+        return `<div class="voice-bubble-wrap"><span class="voice-bubble" style="--voice-length:${width}em" role="button" tabindex="0" aria-label="播放语音，${dur} 秒" data-voice-id="${_escape(msg.voiceId)}"><i class="fas fa-wifi voice-wave" aria-hidden="true"></i><span>${dur}″</span></span>${transcriptHTML}</div>`;
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // 语音条：单击播放或停止
+    function _handleVoiceClick(e) {
+        const bubble = e.target.closest('.voice-bubble');
+        if (!bubble) return;
+        e.stopPropagation();
+        e.preventDefault();
+        const id = bubble.dataset.voiceId;
+        if (id) playVoice(id, bubble);
+    }
+
+    document.addEventListener('click', _handleVoiceClick, true);
+    document.addEventListener('keydown', event => {
+        const bubble = event.target.closest?.('.voice-bubble');
+        if (!bubble || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        if (!event.repeat) bubble.click();
+    });
+
+    // ══════════════════════════════════════════════════════════════
+    // 暴露 API
+    // ══════════════════════════════════════════════════════════════
+    window.VoiceLibrary = {
+        playVoice, addVoiceFromFile, saveRecordedBlob,
+        startRecording, stopRecording, deleteVoices,
+        exportVoiceLibrary, importVoiceLibrary, writeVoiceArchive, restoreVoiceArchive,
+        getVoiceBlob, openAddMenu, buildVoiceBubbleHTML,
+        editVoiceText: _showVoiceTextEditor,
+        toggleTranscript: toggleTranscript
+    };
+    window._renderVoiceTab = _renderVoiceTab;
+    window._openVoiceAddMenu = openAddMenu;
+
+    console.log('✅ voice-library.js 已加载');
+})();
