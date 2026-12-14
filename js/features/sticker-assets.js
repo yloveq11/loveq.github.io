@@ -255,7 +255,7 @@
         let added = 0;
         for (const file of files) {
             if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') continue;
-            if (file.size > MAX_IMAGE_SIZE) {showNotification('「' + file.name + '」超过单张 5 MB', 'warning'); continue;}
+            if (file.size > MAX_IMAGE_SIZE) {showNotification('「' + file.name + '」超过单张 50 MB', 'warning'); continue;}
             const src = await fileData(file);
             if (!valid(src)) continue;
             const pool = target === 'partner' ? stickerLibrary : window.myStickerLibrary;

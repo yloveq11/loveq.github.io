@@ -611,7 +611,7 @@
         const replyTo = currentReplyTo;
         imageInput.value = '';
         if (file && (!file.type.startsWith('image/') || file.size > MAX_IMAGE_SIZE)) {
-            notice('请选择不超过 5 MB 的图片。', 'warning');
+            notice('请选择不超过 50 MB 的图片。', 'warning');
             return;
         }
         const image = file ? await optimizeImage(file) : '';

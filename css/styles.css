@@ -12969,3 +12969,153 @@ html[data-theme="dark"] .ne-login-bar { background: rgba(255, 255, 255, 0.04); }
 .ne-qr-hint { font-size: 12px; color: var(--text-secondary); margin-bottom: 12px; line-height: 1.5; }
 .ne-qr-hint.ok { color: #1f9d55; }
 .ne-qr-hint.err { color: #d9534f; }
+
+/* ═══════════════════════════════════════════════════════
+   毛玻璃皮肤 · 外框柔化（只改外观，不动任何逻辑）
+   ═══════════════════════════════════════════════════════ */
+:root {
+    --glass-surface: rgba(var(--secondary-bg-rgb), 0.58);
+    --glass-surface-strong: rgba(var(--secondary-bg-rgb), 0.72);
+    --glass-stroke: rgba(255, 255, 255, 0.62);
+    --glass-blur: blur(20px) saturate(1.35);
+    --glass-shadow: 0 12px 34px rgba(31, 24, 46, 0.10);
+    --glass-shadow-soft: 0 6px 22px rgba(31, 24, 46, 0.06);
+}
+html[data-theme="dark"] {
+    --glass-surface: rgba(34, 34, 37, 0.58);
+    --glass-surface-strong: rgba(26, 26, 29, 0.74);
+    --glass-stroke: rgba(255, 255, 255, 0.10);
+    --glass-shadow: 0 14px 38px rgba(0, 0, 0, 0.42);
+    --glass-shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.30);
+}
+
+/* 顶栏 */
+.header,
+body.with-background .header {
+    background-color: var(--glass-surface-strong);
+    border-bottom: 1px solid var(--glass-stroke);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-shadow-soft);
+    opacity: 1;
+}
+
+/* 悬浮播放器只在聊天页出现，避免盖住消息列表和设置 */
+body.hs-enabled:not([data-hs-page="chat"]) #player {
+    display: none !important;
+}
+
+/* 底部导航：悬浮胶囊 */
+body.hs-enabled:not([data-hs-page="chat"]) {
+    --hs-nav-height: calc(86px + env(safe-area-inset-bottom, 0px));
+}
+body.hs-enabled #hs-nav {
+    left: 14px !important;
+    right: 14px !important;
+    bottom: max(12px, env(safe-area-inset-bottom, 0px)) !important;
+    height: 62px !important;
+    padding: 0 !important;
+    border: 1px solid var(--glass-stroke) !important;
+    border-radius: 24px !important;
+    box-shadow: var(--glass-shadow) !important;
+    overflow: hidden;
+}
+body.hs-enabled:not([data-hs-page="home"]) #hs-nav {
+    background: var(--glass-surface) !important;
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+}
+#hs-nav button {
+    position: relative;
+    isolation: isolate;
+    border-radius: 18px;
+    transition: color 0.25s ease;
+}
+#hs-nav button:active {
+    transform: scale(0.96);
+}
+#hs-nav button::before {
+    content: "";
+    position: absolute;
+    left: 16%;
+    right: 16%;
+    top: 8px;
+    height: 32px;
+    border-radius: 16px;
+    background: transparent;
+    transition: background 0.28s ease;
+    z-index: -1;
+    pointer-events: none;
+}
+#hs-nav button[aria-current="page"]::before {
+    background: rgba(var(--accent-color-rgb), 0.13);
+}
+
+/* 输入区 */
+.chat-composer #message-input {
+    background: var(--glass-surface-strong) !important;
+    border-color: var(--glass-stroke) !important;
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+}
+html[data-theme="dark"] .chat-composer #message-input {
+    background: var(--glass-surface-strong) !important;
+    border-color: var(--glass-stroke) !important;
+}
+html[data-theme="light"] #chat-media-panel {
+    background: var(--glass-surface);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border-top: 1px solid var(--glass-stroke);
+}
+#chat-media-panel {
+    border-radius: 22px 22px 0 0;
+    overflow: hidden;
+}
+
+/* 弹窗：更圆的角 + 半透明玻璃面 */
+.modal-content {
+    border-radius: 24px;
+    border: 1px solid var(--glass-stroke);
+    background-color: var(--glass-surface-strong);
+    box-shadow: 0 26px 64px rgba(24, 18, 36, 0.28), 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+html[data-theme="dark"] .modal-content {
+    box-shadow: 0 26px 64px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+
+/* 设置卡片 / 问答卡片 / 聊天设置卡片 */
+.settings-card,
+.cs-card,
+.qa-home-card {
+    background: var(--glass-surface) !important;
+    border: 1px solid var(--glass-stroke) !important;
+    border-radius: 20px;
+    box-shadow: var(--glass-shadow-soft);
+}
+.settings-card:hover {
+    background: var(--glass-surface-strong) !important;
+    box-shadow: var(--glass-shadow);
+}
+
+/* 设置详情页的吸顶标题 */
+body.hs-settings-detail-open .hs-setting-top {
+    background: var(--glass-surface-strong);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border-bottom: 1px solid var(--glass-stroke);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    .header,
+    #hs-nav,
+    .chat-composer #message-input,
+    .modal-content,
+    .settings-card,
+    .cs-card,
+    .qa-home-card {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        background-color: var(--secondary-bg) !important;
+    }
+}

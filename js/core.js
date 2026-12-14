@@ -2064,7 +2064,7 @@ const addMessage = (message) => {
             DOMElements.messageInput.value = '';
             DOMElements.messageInput.style.height = '';
             if (imageFile && imageFile.size > MAX_IMAGE_SIZE) {
-                showNotification('图片大小不能超过5MB', 'error'); DOMElements.imageInput.value = ''; return;
+                showNotification('图片大小不能超过50MB', 'error'); DOMElements.imageInput.value = ''; return;
             }
 
             const createMessage = (imgSrc = null) => {
@@ -2223,7 +2223,7 @@ const addMessage = (message) => {
                 batchImgInput.addEventListener('change', async (e) => {
                     const file = e.target.files[0];
                     if (!file) return;
-                    if (file.size > MAX_IMAGE_SIZE) { showNotification('图片超过5MB限制', 'warning'); return; }
+                    if (file.size > MAX_IMAGE_SIZE) { showNotification('图片超过50MB限制', 'warning'); return; }
                     try {
                         const base64 = await optimizeImage(file, 600, 0.8);
                         addToBatch(base64);
