@@ -1169,13 +1169,13 @@ window.__syncInviteTimingSettings?.();
                     window.addEventListener('game-invite-frequency-change', syncFrequency);
                 }
 
-                const bindRange = (id, valueId, key, min, max, suffix) => {
+                const bindRange = (id, valueId, key, min, max, suffix, fallback = min) => {
                     const input = document.getElementById(id);
                     const output = document.getElementById(valueId);
                     if (!input || !output) return;
                     const clamp = value => Math.max(min, Math.min(max, Number(value)));
                     const refresh = () => {
-                        const value = clamp(readNumber(key, min));
+                        const value = clamp(readNumber(key, fallback));
                         input.value = String(value);
                         output.textContent = value + suffix;
                     };
@@ -1188,11 +1188,11 @@ window.__syncInviteTimingSettings?.();
                     refreshers.push(refresh);
                 };
 
-                bindRange('game-invite-wait-slider', 'game-invite-wait-value', 'gameInviteWait', 1, 10, '分钟');
-                bindRange('survey-wait-min-slider', 'survey-wait-min-value', 'surveyWaitMin', 1, 30, '分钟');
-                bindRange('survey-wait-max-slider', 'survey-wait-max-value', 'surveyWaitMax', 1, 30, '分钟');
-                bindRange('qa-gap-min-slider', 'qa-gap-min-value', 'qaGapMin', 5, 240, '分钟');
-                bindRange('qa-gap-max-slider', 'qa-gap-max-value', 'qaGapMax', 5, 240, '分钟');
+                bindRange('game-invite-wait-slider', 'game-invite-wait-value', 'gameInviteWait', 1, 10, '分钟', 2);
+                bindRange('survey-wait-min-slider', 'survey-wait-min-value', 'surveyWaitMin', 1, 30, '分钟', 2);
+                bindRange('survey-wait-max-slider', 'survey-wait-max-value', 'surveyWaitMax', 1, 30, '分钟', 2);
+                bindRange('qa-gap-min-slider', 'qa-gap-min-value', 'qaGapMin', 5, 240, '分钟', 25);
+                bindRange('qa-gap-max-slider', 'qa-gap-max-value', 'qaGapMax', 5, 240, '分钟', 60);
 
                 const pair = (minInputId, maxInputId, minKey, maxKey, suffix) => {
                     const minInput = document.getElementById(minInputId);
@@ -1220,6 +1220,9 @@ window.__syncInviteTimingSettings?.();
                 document.addEventListener('click', event => {
                     if (event.target?.closest?.('#chat-settings, #settings-btn')) window.__syncInviteTimingSettings?.();
                 }, true);
+                // 设置数据是在事件绑定之后才加载的，加载完成后再刷新一次控件值
+                setTimeout(() => window.__syncInviteTimingSettings?.(), 1200);
+                setTimeout(() => window.__syncInviteTimingSettings?.(), 3500);
             })();
 
             document.getElementById('anytime-invite-toggle')?.addEventListener('click', event => {
