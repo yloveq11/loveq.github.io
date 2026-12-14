@@ -502,6 +502,7 @@ if (anytimeToggle) {
     anytimeToggle.setAttribute('aria-checked', String(on));
     window.AnytimeInvites?.settingChanged();
 }
+window.__syncInviteTimingSettings?.();
 
     
     const toggleSyncMap = {
@@ -1127,6 +1128,99 @@ if (anytimeToggle) {
                 updateDelayUI();
             });
             maxDelaySlider.addEventListener('change', throttledSaveData);
+
+            // ═══ 邀请概率与问答时间 ═══
+            (function initInviteTimingSettings() {
+                const refreshers = [];
+                const readNumber = (key, fallback) => {
+                    const value = Number(settings?.[key]);
+                    return Number.isFinite(value) ? value : fallback;
+                };
+
+                const musicProb = document.getElementById('music-invite-prob');
+                const musicProbValue = document.getElementById('music-invite-prob-value');
+                if (musicProb && musicProbValue) {
+                    const clamp = value => Math.max(0, Math.min(100, Number(value) || 0));
+                    const refresh = () => {
+                        const value = clamp(readNumber('musicInviteProb', 8));
+                        musicProb.value = String(value);
+                        musicProbValue.textContent = value + '%';
+                    };
+                    musicProb.addEventListener('input', event => {
+                        const value = clamp(event.target.value);
+                        settings.musicInviteProb = value;
+                        musicProbValue.textContent = value + '%';
+                    });
+                    musicProb.addEventListener('change', throttledSaveData);
+                    refreshers.push(refresh);
+                }
+
+                const gameFrequency = document.getElementById('settings-game-invite-frequency');
+                const syncFrequency = () => {
+                    if (!gameFrequency) return;
+                    try { gameFrequency.value = window.GameInvites?.frequency?.() || 'normal'; }
+                    catch (error) { gameFrequency.value = 'normal'; }
+                };
+                if (gameFrequency) {
+                    gameFrequency.addEventListener('change', () => {
+                        try { window.GameInvites?.setFrequency(gameFrequency.value); }
+                        catch (error) { syncFrequency(); }
+                    });
+                    window.addEventListener('game-invite-frequency-change', syncFrequency);
+                }
+
+                const bindRange = (id, valueId, key, min, max, suffix) => {
+                    const input = document.getElementById(id);
+                    const output = document.getElementById(valueId);
+                    if (!input || !output) return;
+                    const clamp = value => Math.max(min, Math.min(max, Number(value)));
+                    const refresh = () => {
+                        const value = clamp(readNumber(key, min));
+                        input.value = String(value);
+                        output.textContent = value + suffix;
+                    };
+                    input.addEventListener('input', event => {
+                        const value = clamp(event.target.value);
+                        settings[key] = value;
+                        output.textContent = value + suffix;
+                    });
+                    input.addEventListener('change', throttledSaveData);
+                    refreshers.push(refresh);
+                };
+
+                bindRange('game-invite-wait-slider', 'game-invite-wait-value', 'gameInviteWait', 1, 10, '分钟');
+                bindRange('survey-wait-min-slider', 'survey-wait-min-value', 'surveyWaitMin', 1, 30, '分钟');
+                bindRange('survey-wait-max-slider', 'survey-wait-max-value', 'surveyWaitMax', 1, 30, '分钟');
+                bindRange('qa-gap-min-slider', 'qa-gap-min-value', 'qaGapMin', 5, 240, '分钟');
+                bindRange('qa-gap-max-slider', 'qa-gap-max-value', 'qaGapMax', 5, 240, '分钟');
+
+                const pair = (minInputId, maxInputId, minKey, maxKey, suffix) => {
+                    const minInput = document.getElementById(minInputId);
+                    const maxInput = document.getElementById(maxInputId);
+                    const minOutput = document.getElementById(minInputId.replace('-slider', '-value'));
+                    const maxOutput = document.getElementById(maxInputId.replace('-slider', '-value'));
+                    if (!minInput || !maxInput) return;
+                    const sync = () => {
+                        if (settings[minKey] > settings[maxKey]) { settings[maxKey] = settings[minKey]; maxInput.value = String(settings[maxKey]); }
+                        if (settings[maxKey] < settings[minKey]) { settings[minKey] = settings[maxKey]; minInput.value = String(settings[minKey]); }
+                        if (maxOutput) maxOutput.textContent = settings[maxKey] + suffix;
+                        if (minOutput) minOutput.textContent = settings[minKey] + suffix;
+                    };
+                    minInput.addEventListener('input', sync);
+                    maxInput.addEventListener('input', sync);
+                };
+                pair('survey-wait-min-slider', 'survey-wait-max-slider', 'surveyWaitMin', 'surveyWaitMax', '分钟');
+                pair('qa-gap-min-slider', 'qa-gap-max-slider', 'qaGapMin', 'qaGapMax', '分钟');
+
+                window.__syncInviteTimingSettings = () => {
+                    refreshers.forEach(refresh => refresh());
+                    syncFrequency();
+                };
+                window.__syncInviteTimingSettings();
+                document.addEventListener('click', event => {
+                    if (event.target?.closest?.('#chat-settings, #settings-btn')) window.__syncInviteTimingSettings?.();
+                }, true);
+            })();
 
             document.getElementById('anytime-invite-toggle')?.addEventListener('click', event => {
                 const on = settings.anytimeInvitesEnabled !== true;
@@ -2937,6 +3031,9 @@ const savedCover = safeGetItem(APP_PREFIX + 'playerCover');
             document.getElementById('chat-quick-survey-btn').addEventListener('click', () => {
                 setMediaOpen(false);
                 window.openQaModal('chat-fast');
+            });
+            document.getElementById('chat-qa-btn')?.addEventListener('click', () => {
+                window.QALive?.openFromChat?.();
             });
             document.getElementById('chat-music-btn').addEventListener('click', () => {
                 window.MusicPlayer?.useChatInviteTarget();

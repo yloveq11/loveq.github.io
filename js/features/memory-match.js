@@ -3,7 +3,7 @@
     'use strict';
 
     const minute = 60000;
-    const inviteExpiry = 2 * minute;
+    const inviteWaitMs = () => Math.max(1, Math.min(10, Number(settings?.gameInviteWait) || 2)) * minute;
     const storageName = 'memoryMatchInvites';
     const modes = {
         memory: {name:'记忆牌', columns:4, pairs:8, chances:3, previewMs:4000, hint:'先看牌 4 秒，有 3 次试错机会。'},
@@ -322,9 +322,10 @@
         state.retry = state.retryUntil = 0;
         deferRegularInvite(state);
         mode = 'waiting';
-        outgoingDeadline = Date.now() + inviteExpiry;
+        const wait = inviteWaitMs();
+        outgoingDeadline = Date.now() + wait;
         showPrompt('在等 ' + label() + ' 回应…', []);
-        runLater(expireOutgoingInvite, inviteExpiry, 'invite-expiry');
+        runLater(expireOutgoingInvite, wait, 'invite-expiry');
         runLater(() => {
             if (expireOutgoingInvite() || mode !== 'waiting') return;
             const response = Math.random();
@@ -393,7 +394,7 @@
             roleId, test, icon:'♟',
             title: label(roleId) + titleSuffix, titleSuffix,
             text: modes[gameMode].name,
-            expiresAt: Date.now() + inviteExpiry,
+            expiresAt: Date.now() + inviteWaitMs(),
             expiredLabel: '已过期',
             valid: () => Boolean(SESSION_ID) && sessionKey === key && key === getStorageKey(storageName)
                 && Boolean(conversations()?.profile(roleId)) && !isOpen() && !window.ChatGames?.isOpen()

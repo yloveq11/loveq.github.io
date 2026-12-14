@@ -9707,6 +9707,18 @@
             min-width: 36px;
             text-align: right;
         }
+        .cs-select {
+            font-family: var(--font-family);
+            font-size: 12.5px;
+            font-weight: 500;
+            color: var(--text-primary);
+            background: var(--secondary-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 6px 8px;
+            max-width: 128px;
+            flex-shrink: 0;
+        }
         .cs-card .setting-pill-row {
             border-radius: 0 !important;
             background: transparent !important;

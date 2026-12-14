@@ -440,6 +440,9 @@ function _qaRenderHome() {
     const content = document.getElementById('qa-modal-content');
     if (!content) return;
     const personaReady = qaData.persona?.completed === true;
+    const surveyMin = Math.max(1, Number(settings.surveyWaitMin) || 2);
+    const surveyMax = Math.max(surveyMin, Number(settings.surveyWaitMax) || surveyMin);
+    const surveyWaitLabel = surveyMin === surveyMax ? `${surveyMin}分钟` : `${surveyMin}~${surveyMax}分钟`;
 
     content.innerHTML = `
         <div class="modal-title"><i class="fas fa-comments"></i><span>Q & A</span></div>
@@ -465,7 +468,7 @@ function _qaRenderHome() {
                 <div class="qa-home-card-icon"><i class="far fa-list-alt" aria-hidden="true"></i></div>
                 <div class="qa-home-card-body">
                     <div class="qa-home-card-title">调查问卷</div>
-                    <div class="qa-home-card-sub">1-10题 · 每题2分钟</div>
+                    <div class="qa-home-card-sub">1-10题 · 每题${surveyWaitLabel}</div>
                 </div>
                 <div class="qa-home-card-badge" id="qa-badge-survey-slow"></div>
             </div>
@@ -1382,7 +1385,11 @@ function _qaRenderSurveyCreate(type, fromChat = false) {
     const isSlow = type === 'slow';
     const pendingKey = fromChat ? 'chatPending' : 'currentPending';
     const maxQ = 10; // 🔥 统一改成10题
-    const timePerQ = isSlow ? 2 : 0.5; // 分钟
+    const surveyMin = Math.max(1, Number(settings.surveyWaitMin) || 2);
+    const surveyMax = Math.max(surveyMin, Number(settings.surveyWaitMax) || surveyMin);
+    const surveyWait = surveyMin + Math.random() * (surveyMax - surveyMin);
+    const timePerQ = isSlow ? surveyWait : 0.5; // 分钟
+    const waitLabel = surveyMin === surveyMax ? `${surveyMin}` : `${surveyMin}~${surveyMax}`;
 
     let draft = {
         questions: [{ q: '', options: ['', ''] }]
@@ -1390,7 +1397,7 @@ function _qaRenderSurveyCreate(type, fromChat = false) {
 
     function render() {
         const titleText = isSlow ? '调查问卷' : '快问快答';
-        const descText = fromChat ? '最多10题，每题用时5秒，交卷后显示答案' : isSlow ? '最多10题，每题等待2分钟' : '最多10题，每题等待30秒';
+        const descText = fromChat ? '最多10题，每题用时5秒，交卷后显示答案' : isSlow ? `最多10题，每题等待${waitLabel}分钟` : '最多10题，每题等待30秒';
 
         content.innerHTML = `
             <div class="qa-subview-head">
@@ -1540,7 +1547,7 @@ function _qaRenderSurveyCreate(type, fromChat = false) {
                 if (submit.isConnected) hideModal(document.getElementById('qa-modal'));
             } else {
                 saveQaData();
-                if (typeof showNotification === 'function') showNotification(`已发出，Ta 将在 ${draft.questions.length * timePerQ} 分钟后交卷`, 'success');
+                if (typeof showNotification === 'function') showNotification(`已发出，Ta 将在约 ${Math.round(draft.questions.length * timePerQ)} 分钟后交卷`, 'success');
                 _qaRenderSurveyHistory(type);
             }
 
@@ -1576,7 +1583,7 @@ function _qaRenderSurveyHistory(type) {
                     <div class="qa-dot-spinner" style="transform:scale(0.7);"><span></span><span></span><span></span></div>
                 </div>
                 <div style="font-size:12px;color:var(--text-secondary);margin-top:6px;">
-                    ${p.questions.length} 道题 · 预计 ${p === sData.chatPending ? Math.ceil((p.replyTime - p.submittedAt) / 1000) + ' 秒' : p.questions.length * (isSlow ? 2 : 0.5) + ' 分钟'}后交卷
+                    ${p.questions.length} 道题 · 预计 ${p === sData.chatPending ? Math.ceil((p.replyTime - p.submittedAt) / 1000) + ' 秒' : Math.max(1, Math.ceil((p.replyTime - p.submittedAt) / 60000)) + ' 分钟'}后交卷
                 </div>
             </div>
         `;

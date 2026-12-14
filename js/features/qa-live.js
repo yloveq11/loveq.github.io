@@ -50,7 +50,9 @@
     function arm(s,now,first=false) {
         const q=pick(s);
         const ranges={quiet:[60,120],normal:[25,60],active:[15,35]};
-        const [min,max]=first?[3,8]:(ranges[s.settings.frequency]||ranges.normal);
+        const customMin=Math.max(1,Number(settings?.qaGapMin)||25);
+        const customMax=Math.max(customMin,Number(settings?.qaGapMax)||customMin);
+        const [min,max]=s.settings.frequency==='custom'?[customMin,customMax]:(first?[3,8]:(ranges[s.settings.frequency]||ranges.normal));
         s.next=q?{question:q,at:now+(min+Math.random()*(max-min))*MIN}:null;
     }
     function issue(s,q,now,depth=0,author) {
@@ -308,7 +310,7 @@
         let html=`<div class="ql-actions">${Object.entries(tabs).map(([k,v])=>`<button data-ql="tab" data-tab="${k}" aria-pressed="${tab===k}">${v}</button>`).join('')}</div>`;
         if(s.pending)html+=`<div class="ql-item"><div class="ql-muted">Ta 有个问题还在等你</div><p>${esc(s.pending.question.text)}</p><button data-ql="locate">打开问题回答</button></div>`;
         if(tab==='settings'){
-            html+=`<label><input type="checkbox" id="ql-enabled" ${s.settings.enabled?'checked':''}> 允许 Ta 主动问我</label><label>陪伴频率<select id="ql-frequency"><option value="quiet" ${s.settings.frequency==='quiet'?'selected':''}>安静一点 · 每天最多 1 次</option><option value="normal" ${s.settings.frequency==='normal'?'selected':''}>偶尔问问 · 每天最多 2 次</option><option value="active" ${s.settings.frequency==='active'?'selected':''}>多陪我聊聊 · 每天最多 4 次</option></select></label><div class="ql-muted">没有待答题时，首次随机等待 3～8 分钟；后续按档位间隔触发。<br>正在输入、打开弹窗时暂缓提醒。离线期间最多留一道题。<br>早期问答保存在互动记录入口，调查问卷照常保留。</div><label>允许主动抽取的分类</label>${Object.entries(CATEGORIES).map(([k,v])=>`<label><input type="checkbox" data-ql-cat="${k}" ${s.settings.categories.includes(k)?'checked':''}> ${v}${k==='deep'?'（默认关闭）':''}</label>`).join('')}<div class="ql-actions"><button data-ql="save-settings">保存设置</button></div>`;
+            html+=`<label><input type="checkbox" id="ql-enabled" ${s.settings.enabled?'checked':''}> 允许 Ta 主动问我</label><label>陪伴频率<select id="ql-frequency"><option value="quiet" ${s.settings.frequency==='quiet'?'selected':''}>安静一点 · 每天最多 1 次</option><option value="normal" ${s.settings.frequency==='normal'?'selected':''}>偶尔问问 · 每天最多 2 次</option><option value="active" ${s.settings.frequency==='active'?'selected':''}>多陪我聊聊 · 每天最多 4 次</option><option value="custom" ${s.settings.frequency==='custom'?'selected':''}>自定义 · 按聊天设置里的间隔</option></select></label><div class="ql-muted">没有待答题时，首次随机等待 3～8 分钟；后续按档位间隔触发。<br>选「自定义」后，间隔由 设置 → 聊天设置 → 节奏 → 问答时间 里的「主动问答最短/最长」决定。<br>正在输入、打开弹窗时暂缓提醒。离线期间最多留一道题。<br>早期问答保存在互动记录入口，调查问卷照常保留。</div><label>允许主动抽取的分类</label>${Object.entries(CATEGORIES).map(([k,v])=>`<label><input type="checkbox" data-ql-cat="${k}" ${s.settings.categories.includes(k)?'checked':''}> ${v}${k==='deep'?'（默认关闭）':''}</label>`).join('')}<div class="ql-actions"><button data-ql="save-settings">保存设置</button></div>`;
         }else if(tab==='history'){
             html+='<div class="ql-muted">保留最近 25 次互动；收藏的是问题，保存在问题库中。</div><div class="ql-actions"><button data-ql="legacy">查看早期问答与未完成回应</button></div>';
             html+=s.history.length?s.history.map(r=>`<div class="ql-item">${cardHTML(r)}</div>`).join(''):'<p class="ql-muted">还没有互动记录。等 Ta 来找你，或挑一道喜欢的问题开始。</p>';
@@ -423,7 +425,7 @@
             });refresh();locate();return;
         }
     }
-    window.QALive={attachHome,open:view=>openManager(view).catch(safeError),handlesAuto:()=>!!state};
+    window.QALive={attachHome,open:view=>openManager(view).catch(safeError),openFromChat:()=>{mount();transaction().then(()=>{if(state?.pending)openQuestion(state.pending.id);else openManager().catch(safeError);}).catch(safeError);},handlesAuto:()=>!!state};
     const timer=setInterval(async()=>{
         if(started)return;
         try{getStorageKey('qaLiveData');if(!homeReady())return;started=true;mount();await transaction();await tick();refresh();clearInterval(timer);
